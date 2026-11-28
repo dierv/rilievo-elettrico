@@ -174,6 +174,7 @@ Nessun tracciamento, nessuna pubblicità, nessuna statistica d'uso o diagnostica
 | Informazioni finanziarie → Cronologia acquisti | Funzionalità dell'app |
 | Foto e video → Foto | Funzionalità dell'app |
 | File audio → Registrazioni vocali o audio | Funzionalità dell'app |
+| File e documenti → File e documenti (planimetrie PDF/DXF sincronizzate) | Funzionalità dell'app |
 | Attività nelle app → Altri contenuti generati dagli utenti | Funzionalità dell'app |
 
   - Non raccolti: posizione, contatti, dati di app e prestazioni (niente statistiche né crash), identificativi del dispositivo, messaggi, salute, navigazione.
