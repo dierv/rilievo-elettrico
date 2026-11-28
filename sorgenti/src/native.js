@@ -2,7 +2,7 @@
    I sopralluoghi restano sul dispositivo; con il Pro e l'accesso all'account si sincronizzano anche sul server
    (pwa_cloud*.js, gli stessi moduli della PWA; PwaCloud.allowed() in pwa_cloud.js). Niente service worker.
    Account (Apple o Google) da pwa_firebase.js, solo se nell'app c'è il plugin FirebaseAuthentication.
-   Archivio automatico nella cartella Documenti/SopraLux (Android: app File → Documenti; iPad: app File → Sul mio iPad → SopraLux).
+   Archivio automatico nella cartella Documenti/SopraLux (Android: app File → Documenti; iPhone e iPad: app File → Sul mio iPhone/iPad → SopraLux).
    Piani e sblocchi: 01b_lic.js (che cosa è attivo) e native_acquisti.js (acquisti di Google Play e App Store).
    Questo file si carica solo nella build dell'app (build_app.sh), dopo pwa.js: le funzioni con lo stesso nome sostituiscono quelle della PWA. */
 const NAT = (() => { // plugin nativi; se qualcosa manca l'app parte lo stesso (senza archivio automatico)
@@ -68,7 +68,8 @@ if (NAT) Object.assign(Archive, {
   async recheck() { },
   async saveHandle() { },
 });
-const natWhere = () => isIOS() ? 'File → Sul mio iPad → SopraLux' : 'Documenti/SopraLux';
+const natIosDev = () => /iPhone|iPod/.test(navigator.userAgent) ? 'iPhone' : 'iPad'; // nell'app nativa l'iPad si presenta come Mac
+const natWhere = () => isIOS() ? `File → Sul mio ${natIosDev()} → SopraLux` : 'Documenti/SopraLux';
 
 /* file esportati: salvati nella cartella del sopralluogo, poi si possono condividere (mail, Drive, WhatsApp…) */
 if (NAT) LocalDL.save = async function ({ filename, data }) {
@@ -77,7 +78,7 @@ if (NAT) LocalDL.save = async function ({ filename, data }) {
   const path = natPath(where, filename);
   return new Promise(res => {
     const b = openModal(`<h3>File salvato</h3><div><b>${esc(filename)}</b></div>
-      <div class="mut small" style="margin-top:6px">Nella cartella <b>${esc(isIOS() ? 'File → Sul mio iPad → ' + where : 'Documenti/' + where)}</b>. Puoi anche mandarlo per mail, su Drive o a un'altra app.</div>
+      <div class="mut small" style="margin-top:6px">Nella cartella <b>${esc(isIOS() ? `File → Sul mio ${natIosDev()} → ` + where : 'Documenti/' + where)}</b>. Puoi anche mandarlo per mail, su Drive o a un'altra app.</div>
       <div class="acts"><button id="nsNo">Chiudi</button><button class="pri" id="nsGo">Condividi</button></div>`);
     b.querySelector('#nsNo').onclick = () => { closeModal(); res({ status: 'archived' }); };
     b.querySelector('#nsGo').onclick = async () => {

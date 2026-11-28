@@ -37,18 +37,18 @@ Materiale grafico in questa cartella:
 
 `rilievo,impianto elettrico,sopralluogo,planimetria,perito,DXF,AutoCAD,computo,quadro,stato di fatto`
 
-## Descrizione completa – App Store (iPad)
+## Descrizione completa – App Store (iPad e iPhone, dalla versione 1.1)
 
 Nessun riferimento ad altre piattaforme (regola 2.3.10 di Apple). In fondo i link a Termini d'uso e Privacy, obbligatori con gli abbonamenti.
 
 ```
-Il rilievo dello stato di fatto elettrico, direttamente sull'iPad. Carichi la planimetria, scrivi a mano con l'Apple Pencil come sulla carta e torni in ufficio con un rilievo ordinato, già pronto per il computo e per AutoCAD.
+Il rilievo dello stato di fatto elettrico, direttamente su iPad e iPhone. Carichi la planimetria, scrivi a mano con l'Apple Pencil o con il dito come sulla carta e torni in ufficio con un rilievo ordinato, già pronto per il computo e per AutoCAD.
 
 Pensata per periti, ingegneri, studi tecnici e installatori che fanno sopralluoghi in appartamenti, uffici, negozi e capannoni.
 
 PERCHÉ SOPRALUX
-• Veloce come la carta: con l'Apple Pencil scrivi e disegni sulla pianta; le dita spostano e ingrandiscono, il palmo non lascia segni.
-• Funziona anche senza rete: in cantiere senza campo tutto resta sull'iPad.
+• Veloce come la carta: con l'Apple Pencil scrivi e disegni sulla pianta; le dita spostano e ingrandiscono, il palmo non lascia segni. Sull'iPhone scrivi con il dito.
+• Funziona anche senza rete: in cantiere senza campo tutto resta sul dispositivo.
 • Dalla pianta al computo: stanze, simboli, quadri e foto diventano un elenco ordinato da esportare.
 
 COSA PUOI FARE
@@ -78,7 +78,7 @@ Termini d'uso: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
 Privacy: https://dierv.github.io/rilievo-elettrico/privacy.html
 
 PRIVACY
-Senza account i dati restano sul tuo iPad. L'account (con Apple o con Google) è facoltativo e serve per ritrovare acquisti e sopralluoghi. Nessuna pubblicità, nessun tracciamento.
+Senza account i dati restano sul tuo dispositivo. L'account (con Apple o con Google) è facoltativo e serve per ritrovare acquisti e sopralluoghi. Nessuna pubblicità, nessun tracciamento.
 
 Assistenza: dierv@hotmail.it
 ```
@@ -186,7 +186,7 @@ Nessun tracciamento, nessuna pubblicità, nessuna statistica d'uso o diagnostica
 Nessun account di prova: l'accesso è facoltativo e solo con Apple o Google, quindi il revisore usa il suo Apple ID. Testo da incollare (max 4000):
 
 ```
-SopraLux is a professional tool for surveying existing electrical installations on iPad. The interface is in Italian.
+SopraLux is a professional tool for surveying existing electrical installations on iPad and iPhone. The interface is in Italian.
 
 NO LOGIN REQUIRED
 All core features work without an account and offline; data stays on the device. Sign-in is optional and only uses Sign in with Apple or Google, so no demo account is needed: please use "Accedi con Apple" with any Apple ID.
@@ -210,3 +210,13 @@ Photo recognition only works with the user's own API key (Claude, ChatGPT, Gemin
 
 Contact: Davide Iervolino, dierv@hotmail.it
 ```
+
+
+## Novità della versione 1.1 (App Store)
+
+```
+SopraLux ora funziona anche su iPhone: gli stessi sopralluoghi, la penna, il computo e gli acquisti, con lo stesso account.
+Acquisti fatti su Android validi anche qui con l'account SopraLux.
+```
+
+Screenshot iPhone 6,9" (1320 × 2868): `screenshot/iphone69_*.png`, rifatti con `python3 sorgenti/store/shots_iphone.py`.

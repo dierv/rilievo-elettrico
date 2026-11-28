@@ -282,7 +282,7 @@ const FirebaseAccount = {
     if (!navigator.onLine) { toast('Per eliminare l’account serve una connessione.', true, 6000); return; }
     const have = this.providers();
     const kind = have.includes('apple') && this.can('apple') ? 'apple' : have.find(k => this.can(k));
-    if (!kind) { toast('Da qui non si può confermare l’accesso con Apple: elimina l’account dall’app sull’iPad.', true, 8000); return; }
+    if (!kind) { toast('Da qui non si può confermare l’accesso con Apple: elimina l’account dall’app su iPhone o iPad.', true, 8000); return; }
     const ok = await this.confirm('Eliminare l’account SopraLux? Si cancellano l’account e i dati salvati online. Se vuoi tenere i sopralluoghi, prima fai il backup completo. Un abbonamento attivo va disdetto dalle impostazioni dello store.', 'Elimina account', true);
     if (!ok) return;
     this.busy = 'delete'; this.busyKind = kind; this.error = '';
@@ -364,7 +364,7 @@ const FirebaseAccount = {
     const have = this.providers(), off = !!this.busy;
     const rows = Object.keys(AUTH_KINDS).map(kind => {
       const on = have.includes(kind), can = this.can(kind, true), working = this.busyKind === kind && (this.busy === 'link' || this.busy === 'unlink');
-      const state = on ? 'Collegato' : can ? 'Non collegato' : 'Si collega dall’app sull’iPad';
+      const state = on ? 'Collegato' : can ? 'Non collegato' : 'Si collega dall’app su iPhone o iPad';
       const button = on ? (have.length > 1 ? `<button class="sm" data-unlink="${kind}"${off ? ' disabled' : ''}>${working ? 'Attendi…' : 'Scollega'}</button>` : '')
         : can ? `<button class="sm pri" data-link="${kind}"${off ? ' disabled' : ''}>${working ? 'Attendi…' : 'Collega'}</button>` : '';
       return `<div class="row acrow"><span class="aci ${kind}">${AUTH_ICON[kind]}</span><div style="flex:1;min-width:0"><b>${AUTH_KINDS[kind].name}</b><div class="small mut">${state}</div></div>${button}</div>`;
