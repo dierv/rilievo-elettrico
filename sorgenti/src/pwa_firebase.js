@@ -31,7 +31,10 @@ const FirebaseAccount = {
       if (!sdk) throw { code: 'sdk-unavailable' };
       this.sdk = sdk;
       this.app = sdk.getApps().find(app => app.name === 'sopralux') || sdk.initializeApp(FIREBASE_CONFIG, 'sopralux');
-      this.auth = sdk.getAuth(this.app);
+      // Nell'app nativa l'accesso passa dal plugin (Apple/Google del sistema): niente finestre del browser.
+      // Con getAuth, su iPhone (non su iPad, che si presenta come Mac) l'SDK prepara subito la pagina nascosta
+      // per i popup dal dominio di Firebase, che dall'app non risponde: l'accesso restava su «Preparazione accesso…».
+      this.auth = this.nativeApp() && sdk.initializeAuth ? this.nativeAuth(sdk) : sdk.getAuth(this.app);
       this.auth.languageCode = 'it';
       this.provider = new sdk.GoogleAuthProvider();
       this.provider.setCustomParameters({ prompt: 'select_account' });
@@ -56,6 +59,11 @@ const FirebaseAccount = {
     window.addEventListener('online', () => this.refresh());
     window.addEventListener('offline', () => this.refresh());
     this.refresh();
+  },
+
+  nativeAuth(sdk) {
+    try { return sdk.initializeAuth(this.app, { persistence: [sdk.indexedDBLocalPersistence, sdk.browserLocalPersistence] }); }
+    catch (e) { return sdk.getAuth(this.app); } // già inizializzato
   },
 
   /* ---- piattaforma ---- */

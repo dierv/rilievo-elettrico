@@ -28,7 +28,10 @@
   GoogleAuthProvider.credential = (idToken, accessToken) => ({ idToken, accessToken });
   window.FB = {
     initializeApp: (c, name) => ({ name, options: c }), getApps: () => [],
-    getAuth: () => auth, GoogleAuthProvider, OAuthProvider,
+    getAuth: () => { window.__fbAuthVia = window.__fbAuthVia || 'getAuth'; return auth; },
+    initializeAuth: (app, o) => { window.__fbAuthVia = 'initializeAuth:' + (o && o.persistence || []).join('+') + (o && o.popupRedirectResolver ? '+popup' : ''); return auth; },
+    indexedDBLocalPersistence: 'indexedDB', browserLocalPersistence: 'local',
+    GoogleAuthProvider, OAuthProvider,
     onAuthStateChanged(a, next) { setTimeout(() => next(auth.currentUser), 20); return () => { }; },
     signInWithPopup: async () => { throw err('auth/operation-not-supported-in-this-environment'); },
     signInWithCredential: async () => ({ user: auth.currentUser }), signOut: async () => { auth.currentUser = null; },
