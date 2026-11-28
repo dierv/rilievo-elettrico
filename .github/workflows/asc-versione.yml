@@ -1,0 +1,23 @@
+# Prepara una nuova versione su App Store Connect (testi, screenshot iPhone, note, build), senza inviarla alla verifica.
+# Avvio a mano: Actions → «Prepara versione App Store» → Run workflow, con il numero di versione.
+name: Prepara versione App Store
+on:
+  workflow_dispatch:
+    inputs:
+      versione:
+        description: 'Numero di versione (es. 1.1)'
+        required: true
+        default: '1.1'
+jobs:
+  prepara:
+    runs-on: ubuntu-latest
+    env:
+      KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chiave App Store Connect
+        run: mkdir -p ~/private_keys && printf '%s\n' "$KEY_P8" > ~/private_keys/AuthKey_$KEY_ID.p8
+      - name: Prepara la versione
+        run: ruby sorgenti/store/asc_versione.rb "${{ inputs.versione }}"
