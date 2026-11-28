@@ -9,7 +9,7 @@ on:
         required: true
         default: '1.1'
       invia:
-        description: 'Invia anche alla verifica di Apple (rilascio manuale dopo l\'approvazione)'
+        description: 'Invia anche alla verifica di Apple (rilascio manuale dopo approvazione)'
         type: boolean
         default: false
 jobs:
