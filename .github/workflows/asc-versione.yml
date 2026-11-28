@@ -1,4 +1,4 @@
-# Prepara una nuova versione su App Store Connect (testi, screenshot iPhone, note, build), senza inviarla alla verifica.
+# Prepara una nuova versione su App Store Connect (testi, screenshot iPhone, note, build); con «invia» la manda anche alla verifica.
 # Avvio a mano: Actions → «Prepara versione App Store» → Run workflow, con il numero di versione.
 name: Prepara versione App Store
 on:
@@ -8,6 +8,10 @@ on:
         description: 'Numero di versione (es. 1.1)'
         required: true
         default: '1.1'
+      invia:
+        description: 'Invia anche alla verifica di Apple (rilascio manuale dopo l\'approvazione)'
+        type: boolean
+        default: false
 jobs:
   prepara:
     runs-on: ubuntu-latest
@@ -15,6 +19,7 @@ jobs:
       KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      INVIA: ${{ inputs.invia && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - name: Chiave App Store Connect

@@ -1,4 +1,4 @@
-# Prepara una nuova versione dell'app su App Store Connect (API, stessa chiave della build iOS), senza inviarla alla verifica:
+# Prepara una nuova versione dell'app su App Store Connect (API, stessa chiave della build iOS); la invia alla verifica solo con INVIA=1:
 #   - crea la versione (se manca) con rilascio manuale
 #   - testi in italiano da sorgenti/store/testi-store.md: descrizione App Store, novità, note per la verifica
 #   - screenshot iPhone 6,9" (sorgenti/store/screenshot/iphone69_*.png), al posto di quelli già caricati
@@ -121,4 +121,23 @@ else
   b = builds.first
   call(:patch, "/v1/appStoreVersions/#{ver['id']}/relationships/build", { data: { type: 'builds', id: b['id'] } })
   puts "Build collegata: #{b['attributes']['version']}"
+end
+
+# 6. invio alla verifica (solo con INVIA=1): richiesta di verifica con la versione, rilascio manuale dopo l'approvazione
+if ENV['INVIA'] == '1'
+  abort 'Niente invio: manca la build' if builds.empty?
+  aperte = call(:get, "/v1/reviewSubmissions?filter[app]=#{APP_ID}&filter[platform]=IOS&filter[state]=READY_FOR_REVIEW,WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES")['data']
+  if aperte.any? { |r| r['attributes']['state'] != 'READY_FOR_REVIEW' }
+    puts "Invio già fatto: #{aperte.map { |r| r['attributes']['state'] }.join(', ')}"
+  else
+    rs = aperte.first || call(:post, '/v1/reviewSubmissions', { data: { type: 'reviewSubmissions', attributes: { platform: 'IOS' },
+                                                                        relationships: { app: { data: { type: 'apps', id: APP_ID } } } } })['data']
+    voci = call(:get, "/v1/reviewSubmissions/#{rs['id']}/items")['data']
+    if voci.empty?
+      call(:post, '/v1/reviewSubmissionItems', { data: { type: 'reviewSubmissionItems', relationships: {
+        reviewSubmission: { data: { type: 'reviewSubmissions', id: rs['id'] } }, appStoreVersion: { data: { type: 'appStoreVersions', id: ver['id'] } } } } })
+    end
+    r = call(:patch, "/v1/reviewSubmissions/#{rs['id']}", { data: { type: 'reviewSubmissions', id: rs['id'], attributes: { submitted: true } } })['data']
+    puts "Inviata alla verifica: #{r['attributes']['state']}"
+  end
 end
