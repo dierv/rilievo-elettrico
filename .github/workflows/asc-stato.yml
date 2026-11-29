@@ -1,0 +1,27 @@
+# Stato delle versioni su App Store Connect; con «rilascia» rilascia la versione indicata se Apple l'ha già approvata.
+name: Stato App Store
+on:
+  workflow_dispatch:
+    inputs:
+      versione:
+        description: 'Versione da rilasciare (es. 1.1)'
+        required: false
+        default: '1.1'
+      rilascia:
+        description: 'Rilascia la versione se è approvata'
+        type: boolean
+        default: false
+jobs:
+  stato:
+    runs-on: ubuntu-latest
+    env:
+      KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      RILASCIA: ${{ inputs.rilascia && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chiave App Store Connect
+        run: mkdir -p ~/private_keys && printf '%s\n' "$KEY_P8" > ~/private_keys/AuthKey_$KEY_ID.p8
+      - name: Stato
+        run: ruby sorgenti/store/asc_stato.rb "${{ inputs.versione }}"
