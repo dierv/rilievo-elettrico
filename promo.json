@@ -1,0 +1,17 @@
+{
+  "_istruzioni": "Codici promozionali di SopraLux. I codici, le durate e i tipi di offerta si creano in App Store Connect e in Play Console; qui si scrivono solo i testi che l'app mostra e, per Android, il prodotto da aprire. Le modifiche valgono senza aggiornare l'app, entro pochi minuti dalla pubblicazione. Guida: docs/ACQUISTI.md, «Codici promozionali».",
+  "predefinito": {
+    "android": { "prodotto": "sopralux_pro_mese" }
+  },
+  "codici": [
+    {
+      "codice": "SOPRALUX2027",
+      "attivo": true,
+      "scade": "2027-11-30",
+      "titolo": "1 mese di Pro gratis",
+      "testo": "Il mese gratuito sostituisce i 14 giorni di prova standard. Al termine, rinnovo automatico a € 14,99 al mese, IVA inclusa, salvo annullamento del rinnovo dallo store.",
+      "android": { "prodotto": "sopralux_pro_mese" },
+      "ios": true
+    }
+  ]
+}

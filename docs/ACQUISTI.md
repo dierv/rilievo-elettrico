@@ -134,9 +134,41 @@ Fonti: [Android Developers – Test your Google Play Billing Library integration
 - Su iPad l'interruttore funziona solo nell'ambiente di prova di Apple (TestFlight): una build di prova arrivata per errore nell'App Store non lo mostra.
 - Nelle build per lo store Studio e memoria sono «In arrivo» e non si comprano (`LIC_SOON` in `01b_lic.js`).
 
+## Codici promozionali
+
+In «Piani e sblocchi» c'è il tasto **Ho un codice promozionale** (solo nell'app degli store). L'utente scrive il codice e l'app lo porta nello store:
+
+- **iPhone e iPad:** si apre l'App Store con il codice già scritto (`https://apps.apple.com/redeem?ctx=offercodes&id=6834807545&code=…`). Al ritorno nell'app gli acquisti si rileggono subito.
+- **Android:** il codice viene copiato e si apre il pagamento del prodotto **sul piano base, senza l'offerta di prova di 14 giorni**: Google Play applica i codici solo al piano base e, se si compra l'offerta con la prova, li rifiuta con «non valido per questo acquisto». Nella finestra di Google l'utente tocca il metodo di pagamento → «Riscatta codice».
+
+**Che cosa si cambia senza aggiornare l'app**
+
+- I codici, le durate, il tipo di offerta, le scadenze e il numero di usi si creano nelle console: App Store Connect (abbonamento → Prezzi → Codici offerta) e Play Console (Monetizza → Codici promozionali).
+- I testi che l'app mostra e, per Android, il prodotto da aprire stanno in **`promo.json`** nella cartella principale del repo, pubblicato su GitHub Pages (`https://dierv.github.io/rilievo-elettrico/promo.json`). Si modifica e si salva su GitHub: l'app lo legge ogni volta che si usa un codice, entro pochi minuti dalla pubblicazione.
+- Se `promo.json` non si legge, l'app usa l'ultima copia letta e, in mancanza, apre il Pro mensile.
+
+**Le voci di `promo.json`** (in `codici`, una per codice)
+
+| Campo | Che cosa fa |
+|---|---|
+| `codice` | Il codice, come nelle console. Maiuscole, spazi e trattini non contano; la O e lo zero valgono uguale (Google salva la O come zero). |
+| `titolo`, `testo` | Mostrati all'utente prima del riscatto (per esempio durata e condizioni di rinnovo). |
+| `android` | `{ "prodotto": "sopralux_pro_anno" }`: prodotto da aprire su Android (abbonamento o sblocco). `false`: il codice non vale su Android. Se manca: `predefinito`. |
+| `ios` | `false`: il codice non vale su iPhone e iPad. |
+| `attivo` | `false`: l'app risponde che il codice non è più valido. |
+| `scade` | `AAAA-MM-GG`: dopo questa data l'app risponde che il codice è scaduto. |
+
+`predefinito.android.prodotto` è il prodotto aperto per i codici che non sono in `promo.json` (per esempio i codici monouso generati dalle console): decide lo store se il codice è valido.
+
+**Regole degli store da ricordare**
+
+- Google Play: i codici personalizzati valgono solo per abbonamenti, solo per chi non ha mai avuto un abbonamento nell'app, e si riscattano solo dentro l'app; la prova gratuita del codice (3–90 giorni) sostituisce quella del piano. Le promozioni durano al massimo 365 giorni.
+- App Store: i codici personalizzati si riscattano da link o dentro l'app (non dal campo «Riscatta» dell'App Store); nell'offerta si sceglie se vale anche la prova introduttiva («No, solo questo codice offerta» per non sommarle).
+- Codici attivi: `SOPRALUX2027` (1 mese gratis del Pro mensile). Dettagli nel documento del progetto «Codici promozionali e convenzioni».
+
 ## Prove automatiche
 
-`python3 test/t45_acquisti.py` (dopo `npm ci` in `app/`): l'app nativa gira in Chrome con un Capacitor finto (`test/t45_capacitor_mock.js`) che simula archivio e store. Copre Base, sblocchi uno per uno, acquisti Android e iPad, stati (annullato, in attesa, già comprato, prodotto mancante, senza rete, scadenza), interruttore di prova, build per lo store, versione installabile e versione in Claude senza blocchi.
+`python3 test/t45_acquisti.py` (dopo `npm ci` in `app/`): l'app nativa gira in Chrome con un Capacitor finto (`test/t45_capacitor_mock.js`) che simula archivio e store. Copre Base, sblocchi uno per uno, acquisti Android e iPad, stati (annullato, in attesa, già comprato, prodotto mancante, senza rete, scadenza), interruttore di prova, build per lo store, versione installabile e versione in Claude senza blocchi, codici promozionali (`promo.json`, piano base su Android, App Store su iPhone).
 
 ## Che cosa manca prima di vendere
 

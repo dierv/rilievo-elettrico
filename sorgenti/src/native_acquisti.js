@@ -43,7 +43,7 @@ const LicStore = (() => {
       await ask('subs', r => {
         for (const x of (r && r.products) || []) { // una voce per il piano base e una per ogni offerta a cui l'utente ha diritto
           const o = out[x.planIdentifier] = out[x.planIdentifier] || {};
-          if (x.offerId == null) { o.price = x.priceString; o.plan = x.identifier; }
+          if (x.offerId == null) { o.price = x.priceString; o.plan = x.identifier; o.base = x.offerToken; } // base: gettone del piano base, senza offerte (serve ai codici promozionali)
           else { const d = trialDays(x.introductoryPrice); if (d && !o.trial) { o.trial = d; o.token = x.offerToken; o.plan = o.plan || x.identifier; } }
         }
         for (const k of Object.keys(out)) if (!out[k].price) delete out[k]; // offerta senza il suo piano base: non si mostra
@@ -78,16 +78,26 @@ const LicStore = (() => {
     },
     // gettone: UUID dell'account SopraLux. Apple lo scrive nella transazione firmata (appAccountToken),
     // Google Play nell'acquisto (obfuscatedAccountId): così il server sa da quale account è stato comprato.
-    async buy(sku, info, gettone) {
+    // base: true per i codici promozionali. Google Play applica i codici solo al piano base dell'abbonamento:
+    // se si compra l'offerta con la prova gratuita, il codice risulta «non valido per questo acquisto».
+    async buy(sku, info, gettone, base = false) {
       const p = plug(), o = { productIdentifier: sku.pid, productType: sku.kind, quantity: 1 };
       if (gettone) o.appAccountToken = gettone;
       if (platform() === 'android' && sku.kind === 'subs') {
         // i gettoni delle offerte scadono: si rileggono subito prima dell'acquisto
         let i = info; try { i = (await this.products([sku]))[sku.pid] || info; } catch (e) { }
         if (!i || !i.plan) throw { code: 'PRODUCT_MISSING', message: 'prodotto non trovato' };
-        o.planIdentifier = i.plan; if (i.token) o.offerToken = i.token; // con la prova gratuita, se spetta
+        o.planIdentifier = i.plan;
+        if (base) { if (i.base) o.offerToken = i.base; } // piano base, senza la prova gratuita
+        else if (i.token) o.offerToken = i.token; // con la prova gratuita, se spetta
       }
       return p.purchaseProduct(o);
+    },
+    // iPhone e iPad: riscatto di un codice offerta di Apple. Con il codice si apre l'App Store con il codice già scritto;
+    // senza, il foglio di riscatto di StoreKit dentro l'app (iOS 16 o successivi).
+    async redeemApple(code) {
+      if (code) { window.open(`https://apps.apple.com/redeem?ctx=offercodes&id=${APPLE_APP_ID}&code=${encodeURIComponent(code)}`, '_blank'); return; }
+      return plug().presentOfferCodeRedeemSheet();
     },
     async restore() { return plug().restorePurchases(); },
     async manage() { return plug().manageSubscriptions(); },
