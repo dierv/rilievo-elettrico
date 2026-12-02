@@ -58,7 +58,7 @@ jobs:
         working-directory: app/android
         env:
           PLAY_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_PASSWORD }}
-          APP_VERSION_NAME: '1.0'
+          APP_VERSION_NAME: '1.1'
         run: ./gradlew bundleRelease --no-daemon --stacktrace
       - name: Nome del file
         run: cp app/android/app/build/outputs/bundle/release/app-release.aab SopraLux-play-${{ github.run_number }}.aab

@@ -7,7 +7,7 @@ on:
       versione:
         description: 'Numero di versione (es. 1.1)'
         required: true
-        default: '1.1'
+        default: '1.2'
       invia:
         description: 'Invia anche alla verifica di Apple (rilascio manuale dopo approvazione)'
         type: boolean
