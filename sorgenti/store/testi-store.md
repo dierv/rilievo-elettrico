@@ -123,7 +123,15 @@ Assistenza: dierv@hotmail.it
 
 ## Novità di questa versione
 
-`Prima versione di SopraLux.`
+Google Play, versione 1.1 (dicembre 2026), da incollare in «Note di rilascio» (it-IT):
+
+```
+<it-IT>
+Nuovo in «Piani e sblocchi»: «Ho un codice promozionale» per attivare le offerte con un codice.
+</it-IT>
+```
+
+Versione 1.0: `Prima versione di SopraLux.`
 
 ## Didascalie degli screenshot (sono già scritte nelle immagini)
 
@@ -200,6 +208,7 @@ IN-APP PURCHASES
 - "Piani e sblocchi" (home screen and menu) lists 8 non-consumable unlocks (one-time purchases) and the auto-renewable subscription group "SopraLux Pro" (monthly and yearly, 14-day free trial for new subscribers).
 - Locked tools show a padlock and open the same screen. "Ripristina acquisti" restores purchases; "Gestisci abbonamento" opens the App Store subscription settings. Terms of Use (Apple standard EULA) and Privacy links are at the bottom of the screen.
 - Pro unlocks rooms, symbols, electrical panels, checks, quantity take-off, DXF/CSV/ZIP export, and 25 GB of server storage.
+- "Ho un codice promozionale" (Plans screen) redeems App Store offer codes: the user types the code and the App Store redemption page opens with the code filled in (https://apps.apple.com/redeem?ctx=offercodes&id=6834807545&code=...). No codes are validated or unlocked by the app itself.
 
 OPTIONAL ACCOUNT AND SYNC
 - Home screen: "Accedi con Apple" or "Accedi con Google". The account links purchases across the user's devices.
@@ -221,3 +230,9 @@ Acquisti fatti su Android validi anche qui con l'account SopraLux.
 ```
 
 Screenshot iPhone 6,9" (1320 × 2868): `screenshot/iphone69_*.png`, rifatti con `python3 sorgenti/store/shots_iphone.py`.
+
+## Novità della versione 1.2 (App Store)
+
+```
+Nuovo in «Piani e sblocchi»: «Ho un codice promozionale» per attivare le offerte con un codice.
+```

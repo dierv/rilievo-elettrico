@@ -44,6 +44,25 @@ const LIC_FEAT = {
 const LIC_SOON = ['studio3', 'studio10', 'mem50', 'mem200', 'mem500']; // non ancora in vendita: nelle build per lo store non si comprano
 const LIC_SOON_TXT = { pro: 'Con l\'accesso al tuo account SopraLux i sopralluoghi si salvano anche sul server e li ritrovi sugli altri tuoi dispositivi.', studio: 'Sopralluoghi condivisi: in arrivo.', mem: 'Altri pacchetti di memoria in arrivo.' };
 const LIC_URL = { privacy: 'https://dierv.github.io/rilievo-elettrico/privacy.html', terms: 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/', help: 'https://dierv.github.io/rilievo-elettrico/supporto.html' };
+// Codici promozionali: i codici, le durate e i tipi di offerta si creano nelle console degli store (App Store Connect e Play Console).
+// L'app non li conosce: legge da promo.json (nella cartella principale del repo, pubblicata su GitHub Pages) i testi da mostrare
+// e, per Android, quale prodotto aprire per ogni codice. Si cambia senza aggiornare l'app. Guida: docs/ACQUISTI.md, «Codici promozionali».
+const LIC_PROMO_URL = 'https://dierv.github.io/rilievo-elettrico/promo.json';
+const LIC_PROMO_DEF = { predefinito: { android: { prodotto: LIC_PRE + 'pro_mese' } }, codici: [] }; // se promo.json non si legge e non c'è una copia
+const APPLE_APP_ID = '6834807545';
+const licCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); // come lo scrive l'utente: maiuscole, senza spazi né trattini
+const licCodeKey = c => licCode(c).replace(/O/g, '0'); // per il confronto: Google salva la lettera O come zero
+function licPromoCheck(j) { // promo.json valido? Torna la configurazione ripulita o null
+  if (!j || typeof j !== 'object' || !Array.isArray(j.codici)) return null;
+  const codici = j.codici.filter(c => c && typeof c === 'object' && licCode(c.codice)).map(c => ({
+    codice: licCode(c.codice), attivo: c.attivo !== false, scade: typeof c.scade === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.scade) ? c.scade : '',
+    titolo: typeof c.titolo === 'string' ? c.titolo.slice(0, 120) : '', testo: typeof c.testo === 'string' ? c.testo.slice(0, 600) : '',
+    android: c.android === false ? false : c.android && typeof c.android === 'object' && LIC_SKUS[c.android.prodotto] ? { prodotto: c.android.prodotto } : null,
+    ios: c.ios !== false,
+  }));
+  const d = j.predefinito && j.predefinito.android && LIC_SKUS[j.predefinito.android.prodotto] ? j.predefinito : LIC_PROMO_DEF.predefinito;
+  return { predefinito: { android: { prodotto: d.android.prodotto } }, codici };
+}
 const LIC_LOCK = '<svg class="lki" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 10V7a5 5 0 0 1 10 0v3h1.5A1.5 1.5 0 0 1 20 11.5v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19.5v-8A1.5 1.5 0 0 1 5.5 10H7zm2 0h6V7a3 3 0 0 0-6 0v3z"/></svg>';
 const licEur = v => { const [i, d] = v.toFixed(2).split('.'); return '€' + i.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + d; };
 const LIC_FN = 'https://europe-west1-sopralux-64b29.cloudfunctions.net/verificaAcquisti'; // funzione «callable» di Firebase, chiamata senza SDK
@@ -63,6 +82,7 @@ const Lic = {
   acc: null, accKey: '', accAt: 0, accBusy: false, accBusyKey: '', accP: null, accAgain: false, // account SopraLux: { uid, prodotti: { codice: { scade, store, prova } }, altro, t }
   sandbox: null, // iPad: true nell'ambiente di prova di Apple (TestFlight), false nell'App Store
   prices: null, pricesAt: 0, priceErr: '', loading: false, busy: null, focus: null, started: false,
+  promo: null, // riquadro «Ho un codice promozionale»: { code, step: 'scrivi' | 'usa', voce (da promo.json), pid (Android), msg }
 
   /* ---- stato ---- */
   load() {
@@ -243,9 +263,88 @@ const Lic = {
   },
   simClear() { this.simIds = []; UIP.set('licSim', []); this.changed(); },
 
+  /* ---- codici promozionali ---- */
+  // promo.json dal server (al più ogni minuto si salta la cache di GitHub Pages); se non risponde, l'ultima copia letta, poi il valore predefinito
+  async promoConfig() {
+    try {
+      const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null; const tm = ctl ? setTimeout(() => ctl.abort(), 6000) : null;
+      const r = await fetch(LIC_PROMO_URL + '?t=' + Math.floor(Date.now() / 60000), { cache: 'no-store', signal: ctl ? ctl.signal : undefined });
+      if (tm) clearTimeout(tm);
+      const c = r.ok ? licPromoCheck(await r.json()) : null;
+      if (c) { UIP.set('licPromo', c); return c; }
+    } catch (e) { console.warn('codici promozionali: promo.json non letto', e); }
+    return licPromoCheck(UIP.get('licPromo', null)) || LIC_PROMO_DEF;
+  },
+  promoOpen() { this.promo = this.promo ? null : { code: '', step: 'scrivi', msg: '' }; this.render(); const i = document.querySelector('#licCode'); if (i) i.focus(); },
+  async promoGo() { // codice scritto: si cerca in promo.json che cosa dà e, su Android, quale prodotto aprire
+    const i = document.querySelector('#licCode'), code = licCode(i ? i.value : this.promo && this.promo.code);
+    if (!this.promo) this.promo = { step: 'scrivi' };
+    this.promo.code = code; this.promo.msg = '';
+    if (!code) { this.promo.msg = 'Scrivi il codice.'; this.render(); return; }
+    this.busy = 'codice'; this.render();
+    const cfg = await this.promoConfig(); this.busy = null;
+    const v = cfg.codici.find(c => licCodeKey(c.codice) === licCodeKey(code)) || null, ios = this.platform() === 'ios';
+    const oggi = new Date().toISOString().slice(0, 10);
+    if (v && (!v.attivo || (v.scade && v.scade < oggi))) { this.promo.msg = `Il codice ${code} non è più valido${v.scade && v.scade < oggi ? ` (era valido fino al ${v.scade.split('-').reverse().join('/')})` : ''}.`; this.render(); return; }
+    if (v && (ios ? !v.ios : v.android === false)) { this.promo.msg = `Il codice ${code} non vale su ${this.storeName()}.`; this.render(); return; }
+    const pid = ios ? null : (v && v.android ? v.android.prodotto : cfg.predefinito.android.prodotto);
+    if (!ios) {
+      const sku = LIC_SKUS[pid], cur = this.storeIds.map(p => LIC_SKUS[p]).find(s => s && s.plan);
+      if (sku && sku.plan && cur) { this.promo.msg = `Hai già l'abbonamento ${cur.name} attivo su Google Play: i codici per gli abbonamenti valgono per chi non è abbonato.`; this.render(); return; }
+      if (sku && sku.kind === 'inapp' && this.has(pid)) { this.promo.msg = `«${sku.name}» è già tuo: il codice non serve.`; this.render(); return; }
+    }
+    Object.assign(this.promo, { step: 'usa', voce: v, pid }); this.render();
+  },
+  async promoUse() { // apre il riscatto dello store
+    const st = this.api(), p = this.promo; if (!st || !p || !p.code || this.busy) return;
+    if (!navigator.onLine) { toast('Per usare il codice serve una connessione.', true, 5000); return; }
+    if (this.platform() === 'ios') {
+      const back = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', back); setTimeout(() => this.refresh(true), 800); };
+      document.addEventListener('visibilitychange', back); // al ritorno dall'App Store si rilegge subito che cosa è attivo
+      try { await st.redeemApple(p.code); toast('Conferma il codice nell\'App Store, poi torna in SopraLux: l\'offerta si attiva da sola.', false, 8000); }
+      catch (e) { document.removeEventListener('visibilitychange', back); toast('App Store non raggiungibile: ' + ((e && e.message) || e), true, 6000); }
+      return;
+    }
+    const sku = LIC_SKUS[p.pid]; if (!sku) return;
+    try { if (navigator.clipboard) await navigator.clipboard.writeText(p.code); } catch (e) { } // si incolla nella finestra di Google
+    this.busy = 'codice'; this.render();
+    try {
+      const u = licUser(), gettone = u ? await licGettone(u.uid) : null;
+      await st.buy(sku, this.info(sku.pid), gettone, true);
+      await this.refresh(true);
+      this.promo = null;
+      toast(this.has(sku.pid) ? `Codice usato: «${sku.name}» è attivo.` : 'Codice registrato: si attiva appena Google Play lo conferma.', false, 7000);
+    } catch (e) {
+      const k = st.errKind(e);
+      if (k === 'owned') { await this.refresh(true); this.promo = null; toast(`«${sku.name}» era già tuo: attivato.`); }
+      else if (k === 'pending') toast('In attesa di conferma: si attiva da solo quando Google Play lo conferma.', false, 7000);
+      else if (k === 'missing') toast(`«${sku.name}» non è ancora in vendita su ${this.storeName()}.`, true, 6000);
+      else if (k !== 'cancel') toast('Codice non usato: ' + ((e && e.message) || e), true, 7000);
+    }
+    this.busy = null; this.render();
+  },
+  promoHtml() { // riquadro sotto «Adesso hai»
+    const p = this.promo; if (!p) return '';
+    const ios = this.platform() === 'ios', busy = this.busy === 'codice', v = p.voce;
+    if (p.step === 'usa') {
+      const sku = LIC_SKUS[p.pid];
+      const passi = ios ? '<li>Tocca «Riscatta su App Store»: si apre l\'App Store con il codice già scritto.</li><li>Conferma, poi torna in SopraLux: l\'offerta si attiva da sola.</li>'
+        : `<li>Tocca «Apri Google Play»: si apre il pagamento di «${esc(sku ? sku.name : '')}».</li><li>Tocca il metodo di pagamento, poi <b>Riscatta codice</b>.</li><li>Incolla il codice (è già copiato) o scrivilo: <b>${esc(p.code)}</b>, poi «Riscatta».</li><li>Controlla l'offerta e conferma.</li>`;
+      return `<div class="banner info" id="licPromo"><div class="row" style="gap:8px"><b style="flex:1">Codice ${esc(p.code)}${v && v.titolo ? ': ' + esc(v.titolo) : ''}</b><button class="sm ghost" data-a="codeX" style="flex:none" title="Chiudi">✕</button></div>
+        ${v && v.testo ? `<div class="small" style="margin-top:4px">${esc(v.testo)}</div>` : ''}
+        <ol class="small" style="margin:6px 0 0 18px;padding:0">${passi}</ol>
+        <div class="row wrap" style="gap:8px;margin-top:8px"><button class="sm pri" data-a="codeUse"${busy ? ' disabled' : ''}>${busy ? 'Attendi…' : ios ? 'Riscatta su App Store' : 'Apri Google Play'}</button><button class="sm" data-a="codeBack">Cambia codice</button></div></div>`;
+    }
+    return `<div class="banner" id="licPromo"><div class="row wrap" style="gap:8px;align-items:center"><label for="licCode" class="small" style="flex:none"><b>Codice promozionale</b></label>
+      <input id="licCode" value="${esc(p.code || '')}" autocapitalize="characters" autocomplete="off" spellcheck="false" style="flex:1;min-width:150px;text-transform:uppercase">
+      <button class="sm pri" data-a="codeGo"${busy ? ' disabled' : ''} style="flex:none">${busy ? 'Controllo…' : 'Continua'}</button><button class="sm ghost" data-a="codeX" style="flex:none" title="Chiudi">✕</button></div>
+      ${p.msg ? `<div class="small" style="margin-top:6px;color:var(--bad)">${esc(p.msg)}</div>` : `<div class="mut small" style="margin-top:6px">Il codice si usa nello store: ${ios ? 'l\'App Store' : 'Google Play'} controlla se è valido e che cosa offre.</div>`}</div>`;
+  },
+
   /* ---- schermata «Piani e sblocchi» ---- */
   open(focus) {
     this.focus = focus && LIC_FEAT[focus] ? focus : null;
+    this.promo = focus === 'codice' ? { code: '', step: 'scrivi', msg: '' } : null; // open('codice'): con il riquadro del codice già aperto
     openModal('<div id="licBox"></div>', true); this.render(); this.loadPrices(); this.checkSandbox();
   },
   btn(sku, label) { // tasto di acquisto di un prodotto, secondo lo stato
@@ -287,7 +386,8 @@ const Lic = {
       : this.prices && Object.keys(this.prices).length ? ''
         : `<div class="banner warn">${this.channel === 'prova' ? `Su ${store} questi prodotti non ci sono ancora (o lo store non risponde): gli acquisti veri si accendono quando i prodotti sono attivi nella console dello store.` : `Prezzi di ${store} non disponibili: controlla la connessione e riapri questa schermata.${this.platform() === 'ios' ? ' Se non tornano, premi «Ripristina acquisti» qui sotto: ricollega l\'app all\'App Store.' : ''}`}${this.priceErr ? `<div class="small mut" style="margin-top:4px">Dettaglio: ${esc(this.priceErr)}</div>` : ''}</div>`;
     return `<div class="row"><h3 style="flex:1">Piani e sblocchi</h3><button class="sm ghost" data-a="close" style="flex:none" title="Chiudi">✕</button></div>
-      <div class="small">Adesso hai: ${state}</div>
+      <div class="row wrap" style="gap:8px;align-items:center"><div class="small" style="flex:1;min-width:160px">Adesso hai: ${state}</div>${st ? `<button class="sm" data-a="code" style="flex:none" aria-expanded="${this.promo ? 'true' : 'false'}">Ho un codice promozionale</button>` : ''}</div>
+      ${st ? this.promoHtml() : ''}
       ${f ? `<div class="banner info"><span class="lkw">${LIC_LOCK}</span> <b>${esc(f[0])}</b> ${fu ? `si sblocca con «${esc(fu.name)}» (${esc(this.price(fu))}), con «${esc(LIC_ALL.name)}» o con un abbonamento.` : 'fa parte degli abbonamenti (Pro e Studio).'}</div>` : ''}
       ${note}
       ${test ? `<div class="banner warn"><div class="row" style="gap:10px"><div><b>App di prova.</b> «Prova» accende un acquisto senza passare dallo store: vale solo su questo dispositivo e non c'è nell'app in vendita.</div><button class="sm" data-a="simClear" style="flex:none" ${this.simIds.length ? '' : 'disabled'}>Azzera le prove</button></div></div>` : ''}
@@ -329,7 +429,13 @@ const Lic = {
       if (a === 'restore') this.restore();
       if (a === 'manage') { const st = this.api(); if (st) st.manage().catch(e => toast('Apri gli abbonamenti dalle impostazioni di ' + this.storeName() + '.', true, 6000)); }
       if (a === 'simClear') this.simClear();
+      if (a === 'code' || a === 'codeX') this.promoOpen();
+      if (a === 'codeGo') this.promoGo();
+      if (a === 'codeUse') this.promoUse();
+      if (a === 'codeBack') { this.promo.step = 'scrivi'; this.render(); }
     });
+    const ci = box.querySelector('#licCode');
+    if (ci) { ci.oninput = () => { if (this.promo) this.promo.code = ci.value; }; ci.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); this.promoGo(); } }; }
   },
 
   /* ---- riga nella prima schermata ---- */

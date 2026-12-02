@@ -89,8 +89,15 @@ class Server:
 
 class App:
     """Una pagina dell'app con il Capacitor finto."""
-    def __init__(self, browser, server, root, platform='android', store=None, storage=None, native=True):
+    def __init__(self, browser, server, root, platform='android', store=None, storage=None, native=True, promo=None):
         self.ctx = browser.new_context(viewport={'width': 1180, 'height': 820})
+        self.promo_hits = []
+        if promo is not None:  # promo.json su GitHub Pages: contenuto finto, oppure 'fail' = server che non risponde
+            def serve(r):
+                self.promo_hits.append(r.request.url)
+                if promo == 'fail': r.abort()
+                else: r.fulfill(body=json.dumps(promo), content_type='application/json', headers={'Access-Control-Allow-Origin': '*'})
+            self.ctx.route('https://dierv.github.io/rilievo-elettrico/promo.json*', serve)
         self.pg = self.ctx.new_page(); self.errs = []
         self.pg.on('pageerror', lambda e: self.errs.append('errore pagina: ' + str(e)))
         self.pg.on('console', lambda m: self.errs.append('console: ' + m.text) if m.type == 'error' and 'favicon' not in m.text and 'Failed to load resource' not in m.text else None)
@@ -560,6 +567,88 @@ def t_account(br, sv, prova, png):
     check(not [e for e in a.errs if 'verificaAcquisti' not in e and 'CORS' not in e], f'nessun errore in console: {a.errs[:3]}'); a.close()
 
 
+PROMO = {'predefinito': {'android': {'prodotto': PRE + 'pro_mese'}}, 'codici': [
+    {'codice': 'SOPRALUX2027', 'attivo': True, 'scade': '2099-11-30', 'titolo': '1 mese di Pro gratis', 'testo': 'Il mese gratuito sostituisce i 14 giorni di prova standard.', 'android': {'prodotto': PRE + 'pro_mese'}, 'ios': True},
+    {'codice': 'ANNO2027', 'titolo': '2 mesi gratis dell\'annuale', 'android': {'prodotto': PRE + 'pro_anno'}},
+    {'codice': 'SBLOCCHI', 'titolo': 'Tutti gli sblocchi', 'android': {'prodotto': PRE + 'tutti'}},
+    {'codice': 'VECCHIO2025', 'scade': '2025-12-31', 'titolo': 'Scaduto'},
+    {'codice': 'SPENTO', 'attivo': False},
+    {'codice': 'SOLOIOS', 'android': False},
+    {'codice': 'ROTTO', 'android': {'prodotto': 'sopralux_inesistente'}},
+    {'senza': 'codice'}, 'non un oggetto']}
+
+
+def code_step(a, code):
+    if a.pg.locator('#licBox [data-a="codeBack"]').count(): a.pg.click('#licBox [data-a="codeBack"]')
+    elif a.pg.locator('#licCode').count() == 0: a.pg.click('#licBox [data-a="code"]')
+    a.pg.fill('#licCode', code); a.pg.click('#licBox [data-a="codeGo"]')
+    a.pg.wait_for_function("!document.querySelector('#licBox [data-a=\"codeGo\"][disabled]')", timeout=8000); a.pg.wait_for_timeout(150)
+    return a.pg.inner_text('#licPromo') if a.pg.locator('#licPromo').count() else ''
+
+
+def t_promo(br, sv, prova, png):
+    print('10. Codici promozionali: promo.json, piano base su Android, App Store su iPhone')
+    a = App(br, sv, prova, 'android', {'products': products('android'), 'owned': []}, promo=PROMO)
+    a.js("Lic.open()"); a.pg.wait_for_selector('#licBox [data-buy]:not([disabled])')
+    check(a.pg.locator('#licBox [data-a="code"]').count() == 1 and a.pg.locator('#licCode').count() == 0, 'in «Piani e sblocchi» c\'è «Ho un codice promozionale», chiuso')
+    t = code_step(a, 'sopralux 2027')
+    check(a.promo_hits and '1 mese di Pro gratis' in t and 'sostituisce i 14 giorni' in t and 'Riscatta codice' in t and 'SOPRALUX2027' in t, f'codice scritto in minuscolo e con lo spazio: titolo e testo da promo.json, passi per Google Play: {t[:160]!r}')
+    a.pg.click('#licBox [data-a="codeUse"]'); a.pg.wait_for_timeout(600); c = a.last_call('purchaseProduct')
+    check(c and c.get('productIdentifier') == PRE + 'pro_mese' and c.get('planIdentifier') == 'base' and c.get('offerToken') == 'tb_pro_mese', f'Android: il codice apre il Pro mensile sul piano base, senza l\'offerta di prova: {c}')
+    check(a.js("Lic.plan() === 'pro' && Lic.promo === null"), 'dopo il riscatto il Pro è attivo e il riquadro si chiude')
+    t = code_step(a, 'SOPRALUX2027')
+    check('Hai già l\'abbonamento Pro mensile' in t, f'con un abbonamento attivo il codice per gli abbonamenti non apre il pagamento: {t[:120]!r}')
+    a.close_modal(); check(not a.errs, f'nessun errore in console: {a.errs[:3]}'); a.close()
+    # altri codici: prodotto da promo.json, zero al posto della O, scaduti, spenti, solo iPhone, sconosciuti
+    a = App(br, sv, prova, 'android', {'products': products('android'), 'owned': []}, promo=PROMO)
+    a.js("Lic.open('codice')"); a.pg.wait_for_selector('#licCode')
+    check(a.pg.locator('#licCode').count() == 1, 'Lic.open(\'codice\') apre «Piani e sblocchi» con il riquadro del codice')
+    t = code_step(a, 's0pralux-2027'); check('1 mese di Pro gratis' in t, 'lo zero al posto della O trova lo stesso codice')
+    a.pg.click('#licBox [data-a="codeBack"]'); t = code_step(a, 'anno2027')
+    a.pg.click('#licBox [data-a="codeUse"]'); a.pg.wait_for_timeout(600); c = a.last_call('purchaseProduct')
+    check(c and c.get('productIdentifier') == PRE + 'pro_anno' and c.get('offerToken') == 'tb_pro_anno', f'il prodotto del codice si sceglie in promo.json (Pro annuale): {c}')
+    a.js("window.__store.owned = []; Lic.refresh(true)"); a.pg.wait_for_timeout(300)
+    t = code_step(a, 'SBLOCCHI'); a.pg.click('#licBox [data-a="codeUse"]'); a.pg.wait_for_timeout(600); c = a.last_call('purchaseProduct')
+    check(c and c.get('productIdentifier') == PRE + 'tutti' and c.get('productType') == 'inapp' and 'offerToken' not in c, f'codice per uno sblocco (prodotto a pagamento singolo): {c}')
+    for code, want in [('VECCHIO2025', 'era valido fino al 31/12/2025'), ('SPENTO', 'non è più valido'), ('SOLOIOS', 'non vale su Google Play'), ('', 'Scrivi il codice')]:
+        t = code_step(a, code); check(want in t and a.pg.locator('#licBox [data-a="codeUse"]').count() == 0, f'codice {code or "vuoto"}: «{want}»: {t[:120]!r}')
+    t = code_step(a, 'ROTTO')
+    check('Riscatta codice' in t, 'voce con un prodotto inesistente: si usa il prodotto predefinito')
+    t = code_step(a, 'CHISSA1'); a.pg.click('#licBox [data-a="codeUse"]'); a.pg.wait_for_timeout(600); c = a.last_call('purchaseProduct')
+    check('CHISSA1' in t and c and c.get('productIdentifier') == PRE + 'pro_mese' and c.get('offerToken') == 'tb_pro_mese', f'codice non in promo.json: si apre il prodotto predefinito sul piano base (decide Google): {c}')
+    a.close_modal(); check(not a.errs, f'nessun errore in console: {a.errs[:3]}'); a.close()
+    # acquisto normale: resta l'offerta con la prova di 14 giorni
+    a = App(br, sv, prova, 'android', {'products': products('android'), 'owned': []})
+    a.js("Lic.open()"); a.pg.wait_for_selector('#licBox [data-buy]:not([disabled])'); a.buy('pro_mese'); c = a.last_call('purchaseProduct')
+    check(c and c.get('offerToken') == 'tt_pro_mese', f'l\'acquisto normale usa ancora l\'offerta con la prova gratuita: {c}')
+    a.close_modal(); a.close()
+    # promo.json non raggiungibile: copia salvata, poi valore predefinito
+    cache = {'predefinito': {'android': {'prodotto': PRE + 'pro_anno'}}, 'codici': [{'codice': 'COPIA1', 'titolo': 'Dalla copia'}]}
+    a = App(br, sv, prova, 'android', {'products': products('android'), 'owned': []}, promo='fail', storage={'ril_ui_licPromo': cache})
+    a.js("Lic.open('codice')"); a.pg.wait_for_selector('#licCode'); t = code_step(a, 'copia1')
+    check('Dalla copia' in t, f'server che non risponde: si usa l\'ultima copia di promo.json: {t[:100]!r}')
+    a.close_modal(); a.close()
+    a = App(br, sv, prova, 'android', {'products': products('android'), 'owned': []}, promo='fail')
+    a.js("Lic.open('codice')"); a.pg.wait_for_selector('#licCode'); code_step(a, 'QUALSIASI'); a.pg.click('#licBox [data-a="codeUse"]'); a.pg.wait_for_timeout(600); c = a.last_call('purchaseProduct')
+    check(c and c.get('productIdentifier') == PRE + 'pro_mese' and c.get('offerToken') == 'tb_pro_mese', f'senza promo.json e senza copia: Pro mensile sul piano base: {c}')
+    a.close_modal(); a.close()
+    # iPhone: App Store con il codice già scritto
+    a = App(br, sv, prova, 'ios', {'products': products('ios'), 'owned': [], 'env': 'Sandbox'}, promo=PROMO)
+    a.js("window.__opened = []; window.open = (u, t) => { window.__opened.push([u, t]); return null; }; 0")
+    a.js("Lic.open()"); a.pg.wait_for_selector('#licBox [data-buy]:not([disabled])')
+    t = code_step(a, 'sopralux2027')
+    check('1 mese di Pro gratis' in t and 'Riscatta su App Store' in t, f'iPhone: titolo da promo.json e tasto per l\'App Store: {t[:120]!r}')
+    a.pg.click('#licBox [data-a="codeUse"]'); a.pg.wait_for_timeout(300); o = a.js("window.__opened")
+    check(o == [['https://apps.apple.com/redeem?ctx=offercodes&id=6834807545&code=SOPRALUX2027', '_blank']], f'iPhone: si apre il riscatto dell\'App Store con il codice: {o}')
+    check(a.last_call('purchaseProduct') is None, 'iPhone: nessun acquisto dentro l\'app')
+    t = code_step(a, 'SOLOIOS'); check('Riscatta su App Store' in t, 'iPhone: il codice escluso su Android vale su iPhone')
+    a.close_modal(); check(not a.errs, f'nessun errore in console: {a.errs[:3]}'); a.close()
+    # PWA: niente riquadro del codice
+    a = App(br, sv, prova, 'android', None, native=False); a.js("Lic.open()")
+    check(a.lic_open() and a.pg.locator('#licBox [data-a="code"]').count() == 0, 'senza store (browser): niente «Ho un codice promozionale»')
+    a.close()
+
+
 def main():
     if not os.path.exists(os.path.join(REPO, 'app', 'node_modules', '@capacitor', 'core')): sys.exit('Prima eseguire npm ci nella cartella app')
     prova, store_build, pwa, claude = build('app', 'prova'), build('app', 'store'), build('pwa'), build('claude')
@@ -569,7 +658,7 @@ def main():
         only = sys.argv[1:]
         tests = [('1', lambda: t_base(br, sv, prova, png)), ('2', lambda: t_buy_android(br, sv, prova, png)), ('3', lambda: t_states(br, sv, prova, png)), ('4', lambda: t_ios(br, sv, prova, png)),
                  ('5', lambda: t_test_mode(br, sv, prova, store_build, png)), ('6', lambda: t_unlocks(br, sv, prova, png)), ('7', lambda: t_other_builds(br, sv, pwa, claude, png)), ('8', lambda: t_work(br, sv, prova, pwa, png)),
-                 ('9', lambda: t_account(br, sv, prova, png))]
+                 ('9', lambda: t_account(br, sv, prova, png)), ('10', lambda: t_promo(br, sv, prova, png))]
         for k, fn in tests:
             if only and k not in only: continue
             try: fn()

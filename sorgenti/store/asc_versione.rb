@@ -82,7 +82,7 @@ call(:patch, "/v1/appStoreVersions/#{ver['id']}", { data: { type: 'appStoreVersi
 loc = call(:get, "/v1/appStoreVersions/#{ver['id']}/appStoreVersionLocalizations")['data'].find { |l| l['attributes']['locale'].start_with?('it') }
 abort 'Localizzazione italiana non trovata' unless loc
 call(:patch, "/v1/appStoreVersionLocalizations/#{loc['id']}", { data: { type: 'appStoreVersionLocalizations', id: loc['id'], attributes: {
-  description: testo('## Descrizione completa – App Store'), whatsNew: testo('## Novità della versione 1.1') } } })
+  description: testo('## Descrizione completa – App Store'), whatsNew: testo("## Novità della versione #{VERSIONE}") } } })
 puts 'Descrizione e novità aggiornate'
 
 # 3. screenshot iPhone 6,9"
