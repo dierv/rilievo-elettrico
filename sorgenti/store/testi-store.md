@@ -123,6 +123,14 @@ Assistenza: dierv@hotmail.it
 
 ## Novità di questa versione
 
+Google Play, versione 1.2 (dicembre 2026), da incollare in «Note di rilascio» (it-IT):
+
+```
+<it-IT>
+Nuovo: «Eliminati di recente». Un sopralluogo eliminato resta 3 giorni in fondo all'elenco e si può ripristinare; poi tavole, foto e note audio vengono cancellate davvero e lo spazio torna libero, anche nell'archivio sul server.
+</it-IT>
+```
+
 Google Play, versione 1.1 (dicembre 2026), da incollare in «Note di rilascio» (it-IT):
 
 ```
@@ -235,4 +243,10 @@ Screenshot iPhone 6,9" (1320 × 2868): `screenshot/iphone69_*.png`, rifatti con 
 
 ```
 Nuovo in «Piani e sblocchi»: «Ho un codice promozionale» per attivare le offerte con un codice.
+```
+
+## Novità della versione 1.3 (App Store)
+
+```
+Nuovo: «Eliminati di recente». Un sopralluogo eliminato resta 3 giorni in fondo all'elenco e si può ripristinare; poi tavole, foto e note audio vengono cancellate davvero e lo spazio torna libero, anche nell'archivio sul server.
 ```
