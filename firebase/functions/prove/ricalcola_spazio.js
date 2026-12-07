@@ -15,7 +15,7 @@ initializeApp({ projectId: 'sopralux-64b29', storageBucket: 'sopralux-64b29.fire
   for (const f of files) {
     const uid = spazio.uidDi(f.name); if (!uid) continue;
     per[uid] = (per[uid] || 0) + Number(f.metadata.size || 0);
-    if (await spazio.contaFile(db, f.name, Number(f.metadata.size || 0), () => FieldValue.serverTimestamp())) nuovi++;
+    if (await spazio.contaFile(db, f.name, Number(f.metadata.size || 0), () => FieldValue.serverTimestamp(), f.metadata.generation || null)) nuovi++;
   }
   console.log(`File in Storage: ${files.length}; contati adesso: ${nuovi}`);
   const { users } = await getAuth().listUsers(1000);

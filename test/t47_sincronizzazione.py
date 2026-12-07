@@ -123,13 +123,76 @@ def t_web(br, sv, png):
     check(not x.errs, f'web: nessun errore in console: {x.errs[:3]}'); x.close()
 
 
+def t_trash(br, sv, root, png):
+    print('6. Eliminati di recente: 3 giorni per ripristinare, poi tavole e foto via dal dispositivo (e dal server)')
+    a = Dev(br, sv, root, 'android', {'products': T.products('android'), 'owned': T.owned('android', 'pro_anno')}, 'dora')
+    a.pg.wait_for_function("Lic.plan() === 'pro' && !!PwaCloud.engine", timeout=8000)
+    a.new_survey(png, 'Da eliminare'); sid = a.js("S.sv.id")
+    a.js("Sync.flush && Sync.flush()"); a.js("goHome()"); a.pg.wait_for_timeout(500)
+    check(a.wait_synced() and a.heads() == 1, f'il sopralluogo è sul server ({a.status()})')
+    path = 'users/dora/surveys/' + sid
+    head = lambda: a.js(f"window.__srv.docs['{path}']")
+    files = lambda: a.js(f"Object.keys(window.__srv.files).filter(p => p.startsWith('{path}/files/')).length")
+    blobs = lambda: a.js(f"IDB.all('blobs').then(l => l.filter(b => b.sid === '{sid}').length)")
+    nb = blobs(); check(nb >= 2 and files() >= 1, f'tavola sul dispositivo ({nb} righe) e sul server ({files()} file)')
+
+    def delete():
+        a.pg.click(f'#hList [data-del="{sid}"]'); a.pg.wait_for_selector('#modal [data-a="1"]')
+        txt = a.pg.inner_text('#modal'); a.pg.click('#modal [data-a="1"]')
+        a.pg.wait_for_selector('#hTrash', timeout=8000); return txt
+
+    def restore():
+        a.pg.click('#hTrash'); a.pg.wait_for_selector('#modal [data-act="restore"]')
+        txt = a.pg.inner_text('#modal'); a.pg.click('#modal [data-act="restore"]')
+        a.pg.wait_for_function("S.surveys.length === 1", timeout=10000); return txt
+
+    txt = delete()
+    check('Eliminati di recente' in txt and '3 giorni' in txt, f'la conferma dice che resta 3 giorni tra gli eliminati: {txt!r}')
+    check(a.js("S.surveys.length") == 0 and a.pg.inner_text('#hTrash') == 'Eliminati di recente (1)', f'non è più nell\'elenco; in fondo «{a.pg.inner_text("#hTrash")}»')
+    check(a.wait_synced() and head()['del'] is True, 'la cancellazione arriva sul server')
+    check(blobs() == nb and files() >= 1, 'per 3 giorni tavola e foto restano, sul dispositivo e sul server')
+    txt = restore()
+    check('Da eliminare' in txt and 'tra 3 giorni' in txt and '1 tavola ·' in txt, f'«Eliminati di recente»: nome, tavole e giorni che restano: {txt!r}')
+    check(a.wait_synced() and head()['del'] is False and head()['rev'] == 3, f'ripristinato: di nuovo sul server ({head()["rev"]})')
+    check(a.pg.locator('#hTrash').count() == 0, 'dopo il ripristino gli eliminati sono vuoti')
+    a.pg.click('#hList .scard'); a.pg.wait_for_function("S.sv && S.sv.plans.length && S.planImg[S.planId]", timeout=20000)
+    check(a.js("S.sv.name") == 'Da eliminare', 'il sopralluogo ripristinato si apre con la sua tavola'); a.js("goHome()"); a.pg.wait_for_timeout(400)
+
+    # Eliminato di nuovo; il server, passati i 3 giorni, cancella i file (revisione in più, pulito); poi lo si ripristina dal dispositivo.
+    delete(); check(a.wait_synced() and head()['del'] is True, 'eliminato di nuovo')
+    a.js(f"(() => {{ const p = '{path}'; for (const k of Object.keys(window.__srv.files)) if (k.startsWith(p + '/')) delete window.__srv.files[k]; const h = window.__srv.docs[p]; h.rev++; h.dev = 'server'; h.pulito = true; }})()")
+    check(files() == 0, 'il server ha cancellato i file')
+    restore()
+    check(a.wait_synced() and head()['del'] is False and files() >= 1, f'ripristinato dopo la pulizia del server: i file tornano sul server ({files()} file, {a.status()})')
+
+    # Passati 3 giorni sul dispositivo: tavola e foto via davvero, la cancellazione resta registrata.
+    delete(); check(a.wait_synced() and head()['del'] is True, 'eliminato per la terza volta')
+    a.js(f"IDB.get('cloud', '{sid}').then(r => IDB.put('cloud', {{ ...r, trash: {{ ...r.trash, at: Date.now() - 4 * 864e5 }} }}))")
+    check(a.js("PwaCloud.purgeTrash()") == 1 and blobs() == 0, f'dopo 3 giorni tavola e foto vanno via dal dispositivo ({blobs()} righe)')
+    a.js("loadSurveyList().then(renderHome)"); a.pg.wait_for_timeout(400)
+    check(a.pg.locator('#hTrash').count() == 0 and a.js(f"IDB.get('cloud', '{sid}').then(r => r.deleted)"), 'gli eliminati sono vuoti; la cancellazione resta per la sincronizzazione')
+    check(not a.errs, f'nessun errore in console: {a.errs[:3]}')
+
+    # Eliminato su un altro dispositivo: anche qui finisce tra gli eliminati, con le foto ancora presenti.
+    b = Dev(br, sv, root, 'ios', {'products': T.products('ios'), 'owned': T.owned('ios', 'pro_mese'), 'env': 'Sandbox'}, 'elio')
+    b.pg.wait_for_function("!!PwaCloud.engine", timeout=8000)
+    b.new_survey(png, 'Eliminato altrove'); bsid = b.js("S.sv.id")
+    b.js("Sync.flush && Sync.flush()"); b.js("goHome()"); b.pg.wait_for_timeout(500)
+    check(b.wait_synced(), 'secondo dispositivo sincronizzato')
+    b.js(f"(() => {{ const h = window.__srv.docs['users/elio/surveys/{bsid}']; Object.assign(h, {{ rev: h.rev + 1, del: true, hash: '', snapshotHash: '', snapshotPath: '', dev: 'device_altro' }}); }})()")
+    b.js(f"PwaCloud.engine.sync(['{bsid}'])"); b.pg.wait_for_selector('#hTrash', timeout=8000)
+    check(b.js("S.surveys.length") == 0 and b.js(f"IDB.all('blobs').then(l => l.filter(x => x.sid === '{bsid}').length)") >= 2, 'eliminato sull\'altro dispositivo: qui va tra gli eliminati e le foto restano')
+    check(not b.errs, f'nessun errore in console: {b.errs[:3]}')
+    a.close(); b.close()
+
+
 def main():
     if not os.path.exists(os.path.join(T.REPO, 'app', 'node_modules', '@capacitor', 'core')): sys.exit('Prima eseguire npm ci nella cartella app')
     root = T.build('app', 'store'); png = T.plan_png(); sv = T.Server()
     with sync_playwright() as p:
         br = p.chromium.launch(executable_path=T.CHROME, headless=True, args=['--no-sandbox']) if T.CHROME else p.chromium.launch(headless=True)
         only = sys.argv[1:]
-        for k, fn in [('1', lambda: t_pro_two_devices(br, sv, root, png)), ('2', lambda: t_base(br, sv, root, png)), ('3', lambda: t_guest(br, sv, root, png)), ('4', lambda: t_quota(br, sv, root, png)), ('5', lambda: t_web(br, sv, png))]:
+        for k, fn in [('1', lambda: t_pro_two_devices(br, sv, root, png)), ('2', lambda: t_base(br, sv, root, png)), ('3', lambda: t_guest(br, sv, root, png)), ('4', lambda: t_quota(br, sv, root, png)), ('5', lambda: t_web(br, sv, png)), ('6', lambda: t_trash(br, sv, root, png))]:
             if only and k not in only: continue
             try: fn()
             except Exception as e:

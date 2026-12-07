@@ -558,7 +558,8 @@ test('Il cambio account ferma il motore e attende le attività sul vecchio datab
   assert.equal(h.cloud.current(), false);
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(h.events.reloads, 0);
-  h.cloud.activities = 0; await changing;
+  // I timer del runtime non tengono vivo il processo: un intervallo tiene aperta la prova finché il cambio account finisce.
+  h.cloud.activities = 0; const alive = setInterval(() => {}, 50); try { await changing; } finally { clearInterval(alive); }
   assert.equal(h.events.reloads, 1);
   assert.equal(h.idb.db.name, 'rilievoEL-google-account-a');
   assert.equal(h.cloud.uid, 'account-a');
@@ -647,7 +648,7 @@ test('L’avvio PWA senza SDK o account apre l’archivio locale senza richieder
   const h = await configured({ install: true, user: null, online: false }); t.after(() => h.close());
   h.account.auth = null; h.account.sdk = null;
   await seed(h.factory, 'rilievoEL', [surveyRow('offline-project', 'Lavoro locale')], [], 1);
-  for (const name of ['initCanvas', 'initPanel', 'initViewer', 'initPhotoInputs', 'initVnInputs', 'openLibrary', 'openSettings', 'openComputo']) h.context[name] = () => {};
+  for (const name of ['initCanvas', 'initPanel', 'initPanelToggle', 'initViewer', 'initPhotoInputs', 'initVnInputs', 'openLibrary', 'openSettings', 'openComputo']) h.context[name] = () => {};
   await h.evaluate('boot')();
   await h.cloud.captureAll();
   assert.equal(h.cloud.uid, null);
@@ -921,4 +922,153 @@ test('La normale navigazione tra tavole continua a inquadrare la pianta e azzera
   assert.equal(state.sel, null);
   assert.deepEqual(structuredClone(state.view), { s: 0.7, tx: 50, ty: 20, r: 0 });
   assert.equal(h.cloud.remoteApplyBusy(), false);
+});
+
+/* ---- Eliminati di recente (3 giorni) e cancellazione definitiva dei file sul dispositivo ---- */
+async function trashFixture(h, id, options = {}) {
+  const digest = h.evaluate('CloudBackend.digestBlob');
+  const photo = new Blob([options.photoText || 'foto di ' + id], { type: 'image/jpeg' });
+  const plan = new Blob(['pianta di ' + id], { type: 'image/png' });
+  const photoHash = await digest(photo), planHash = await digest(plan);
+  const root = 'data/users/local/' + id, photoId = 'ph_' + id, planId = 'pl_' + id;
+  await h.idb.put('docs', { path: root, sid: id, ts: 200, data: { type: 'survey', id, name: options.name || 'Impianto ' + id, client: 'Cliente di prova', plans: [{ id: planId, name: 'Piano terra', cloudFile: planHash }], created: 100, updated: 200 } });
+  await h.idb.put('docs', { path: root + '/plans/' + planId, sid: id, data: { type: 'plan', id: planId, rooms: [{ id: 'r_' + id, planId, name: 'Cucina', pts: [[0, 0], [1, 0], [1, 1]] }], items: [], draws: [], vnotes: [] } });
+  await h.idb.put('docs', { path: root + '/photos/' + photoId, sid: id, data: { type: 'photo', id: photoId, planId, cloudFile: photoHash, items: [] } });
+  for (const [kind, ref, blob, sha256] of [['plan', planId, plan, planHash], ['photo', photoId, photo, photoHash]]) {
+    await h.idb.put('blobs', { id: kind + '_' + ref, logicalId: kind + '_' + ref, blob, kind, ref, sid: id, sha256, ts: 100 });
+    await h.idb.put('blobs', { id: '__file_' + sha256, logicalId: kind + '_' + ref, blob, kind, ref, sid: id, sha256, ts: 100 });
+  }
+  await h.cloud.capture([id]);
+  return { id, root, photoHash, planHash, photoId, planId };
+}
+
+async function trashHarness(t) {
+  const h = await configured({ install: true, user: null }); t.after(() => h.close());
+  await h.select('rilievoEL-guest-prova');
+  h.context.askConfirm = async () => true;
+  return h;
+}
+
+const blobIds = async h => (await h.idb.all('blobs')).map(b => b.id).sort();
+
+test('Eliminare un impianto lo tiene 3 giorni tra gli eliminati; poi tavole e foto si cancellano dal dispositivo', async t => {
+  const h = await trashHarness(t);
+  const f = await trashFixture(h, 's1');
+  await h.evaluate('loadSurveyList')();
+  await h.evaluate('deleteSurvey')('s1');
+  await h.cloud.purging;
+  assert.equal(await h.idb.get('docs', f.root), undefined);
+  const row = await h.idb.get('cloud', 's1');
+  assert.equal(row.deleted, true);
+  assert.equal(row.trash.snapshot.survey.name, 'Impianto s1');
+  assert.equal((await h.cloud.trashList()).length, 1);
+  assert.equal(await h.cloud.purgeTrash(), 0, 'Prima dei 3 giorni non si cancella niente');
+  assert.equal((await blobIds(h)).length, 4);
+
+  await h.idb.put('cloud', { ...row, trash: { ...row.trash, at: Date.now() - 3 * 24 * 3600e3 - 1000 } });
+  assert.equal(await h.cloud.purgeTrash(), 1);
+  assert.deepEqual(await blobIds(h), []);
+  const after = await h.idb.get('cloud', 's1');
+  assert.equal(after.deleted, true, 'La cancellazione resta registrata per la sincronizzazione');
+  assert.equal(after.trash, undefined);
+  assert.equal((await h.cloud.trashList()).length, 0);
+});
+
+test('Il ripristino rimette tavole, locali e foto e l’impianto torna nell’elenco', async t => {
+  const h = await trashHarness(t);
+  const f = await trashFixture(h, 's1');
+  await h.evaluate('loadSurveyList')();
+  await h.evaluate('deleteSurvey')('s1');
+  assert.equal(h.evaluate('S').surveys.length, 0);
+  assert.equal(await h.cloud.restoreProject('s1'), true);
+  assert.equal((await h.idb.get('docs', f.root)).data.name, 'Impianto s1');
+  assert.equal((await h.idb.get('docs', f.root + '/plans/' + f.planId)).data.rooms[0].name, 'Cucina');
+  assert.equal((await h.idb.get('docs', f.root + '/photos/' + f.photoId)).data.cloudFile, f.photoHash);
+  const row = await h.idb.get('cloud', 's1');
+  assert.equal(row.deleted, false);
+  assert.equal(row.trash, undefined);
+  assert.equal(h.evaluate('S').surveys[0].id, 's1');
+  assert.equal(await (await h.idb.get('blobs', 'photo_' + f.photoId)).blob.text(), 'foto di s1');
+  assert.equal(await h.cloud.purgeTrash(['s1']), 0, 'Un impianto ripristinato non si cancella');
+  assert.equal((await blobIds(h)).length, 4);
+});
+
+test('«Elimina ora» cancella subito, ma tiene i file usati anche da un altro impianto', async t => {
+  const h = await trashHarness(t);
+  const a = await trashFixture(h, 's1', { photoText: 'stessa foto' });
+  const b = await trashFixture(h, 's2', { photoText: 'stessa foto' }); // per esempio una copia dello stesso sopralluogo
+  assert.equal(a.photoHash, b.photoHash);
+  await h.evaluate('loadSurveyList')();
+  await h.evaluate('deleteSurvey')('s1');
+  assert.equal(await h.cloud.purgeTrash(['s1']), 1);
+  const ids = await blobIds(h);
+  assert.ok(!ids.includes('photo_' + a.photoId), 'L’alias della foto dell’impianto eliminato va via');
+  assert.ok(!ids.includes('plan_' + a.planId));
+  assert.ok(!ids.includes('__file_' + a.planHash), 'La pianta usata solo dall’impianto eliminato va via');
+  assert.ok(ids.includes('__file_' + b.photoHash), 'La foto usata anche dall’altro impianto resta');
+  assert.ok(ids.includes('photo_' + b.photoId));
+  assert.ok(ids.includes('plan_' + b.planId));
+  assert.ok(await h.idb.get('docs', b.root));
+});
+
+test('Un file di un impianto ancora tra gli eliminati resta quando se ne cancella un altro', async t => {
+  const h = await trashHarness(t);
+  const a = await trashFixture(h, 's1', { photoText: 'foto condivisa' });
+  await trashFixture(h, 's2', { photoText: 'foto condivisa' });
+  await h.evaluate('loadSurveyList')();
+  await h.evaluate('deleteSurvey')('s1');
+  await h.evaluate('deleteSurvey')('s2');
+  assert.equal(await h.cloud.purgeTrash(['s1']), 1);
+  assert.ok((await blobIds(h)).includes('__file_' + a.photoHash), 's2 si può ancora ripristinare');
+  assert.equal(await h.cloud.restoreProject('s2'), true);
+  assert.equal(await (await h.cloud.readLocalBlob({ localId: 'photo_ph_s2', sha256: a.photoHash })).text(), 'foto condivisa');
+});
+
+test('Un impianto eliminato su un altro dispositivo finisce tra gli eliminati anche qui', async t => {
+  const h = await configured(); t.after(() => h.close()); await h.select();
+  const snapshot = { app: 'sopralux-sync', schema: 1, kind: 'survey', id: 's1', survey: { id: 's1', name: 'Dal tablet', plans: [] }, rooms: [], items: [], draws: [], photos: [], vnotes: [], closure: {}, files: [] };
+  await h.idb.put('docs', surveyRow('s1', 'Dal tablet'));
+  await h.idb.put('cloud', { id: 's1', version: 1, hash: 'h1', snapshot, deleted: false, name: 'Dal tablet', base: { rev: 1, hash: 'h1', deleted: false } });
+  const applied = await h.cloud.localCommit('s1', 1, { snapshot: null, deleted: true, hash: '', base: { rev: 2, deleted: true, hash: '' } });
+  assert.ok(applied);
+  const row = await h.idb.get('cloud', 's1');
+  assert.equal(row.trash.snapshot.survey.name, 'Dal tablet');
+  assert.ok(Date.now() - row.trash.at < 60000);
+  // Un ack successivo (per esempio la nuova revisione del server dopo la sua pulizia) non azzera i 3 giorni.
+  const at = row.trash.at;
+  await h.cloud.localCommit('s1', row.version, { base: { rev: 3, deleted: true, hash: '' }, conflict: null });
+  assert.equal((await h.idb.get('cloud', 's1')).trash.at, at);
+  // Ripristinato altrove: torna una versione completa e il cestino si svuota.
+  h.cloud.remote = { getFile: async () => { throw new Error('nessun file in questa prova'); } };
+  const back = await h.cloud.localCommit('s1', row.version + 1, { snapshot, deleted: false, hash: 'h4', base: { rev: 4, hash: 'h4', deleted: false } });
+  assert.ok(back);
+  assert.equal((await h.idb.get('cloud', 's1')).trash, undefined);
+});
+
+test('Gli eliminati con la versione precedente si puliscono subito; quelli in conflitto aspettano la scelta', async t => {
+  const h = await trashHarness(t);
+  const blob = new Blob(['vecchia foto']);
+  await h.idb.put('cloud', { id: 'vecchio', version: 3, deleted: true, snapshot: null, hash: '', base: { rev: 2, deleted: true, hash: '' } });
+  await h.idb.put('blobs', { id: 'photo_x', sid: 'vecchio', ref: 'x', kind: 'photo', blob, sha256: 'a'.repeat(64) });
+  await h.idb.put('blobs', { id: '__file_' + 'a'.repeat(64), sid: 'vecchio', ref: 'x', kind: 'photo', blob, sha256: 'a'.repeat(64) });
+  await h.idb.put('cloud', { id: 'deciso', version: 1, deleted: true, snapshot: null, hash: '', conflict: { token: 't' } });
+  await h.idb.put('blobs', { id: 'photo_y', sid: 'deciso', ref: 'y', kind: 'photo', blob });
+  await h.idb.put('blobs', { id: 'photo_z', sid: 'nessuno', ref: 'z', kind: 'photo', blob });
+  assert.equal(await h.cloud.purgeTrash(), 1);
+  assert.deepEqual(await blobIds(h), ['photo_y', 'photo_z']);
+});
+
+test('Se l’impianto cambia durante la pulizia non si cancella niente', async t => {
+  const h = await trashHarness(t);
+  await trashFixture(h, 's1');
+  await h.evaluate('loadSurveyList')();
+  await h.evaluate('deleteSurvey')('s1');
+  const original = h.idb.all.bind(h.idb); let changed = false;
+  h.idb.all = async store => {
+    const value = await original(store);
+    if (store === 'blobs' && !changed) { changed = true; const row = await h.idb.get('cloud', 's1'); await h.idb.put('cloud', { ...row, version: row.version + 1 }); }
+    return value;
+  };
+  assert.equal(await h.cloud.purgeTrash(['s1']), 0);
+  assert.equal((await blobIds(h)).length, 4);
 });

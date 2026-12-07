@@ -1,10 +1,10 @@
 {
   "name": "sopralux-functions",
   "private": true,
-  "description": "Funzioni server di SopraLux: pulizia dei dati di un account eliminato, verifica degli acquisti negli store (Apple e Google Play), notifiche degli store e spazio sul server",
+  "description": "Funzioni server di SopraLux: pulizia dei dati di un account eliminato, verifica degli acquisti negli store (Apple e Google Play), notifiche degli store, spazio sul server e pulizia degli impianti eliminati da più di 3 giorni",
   "main": "index.js",
   "scripts": {
-    "test": "node --test --test-reporter=tap prove/acquisti.test.js"
+    "test": "node --test --test-reporter=tap prove/acquisti.test.js prove/eliminati.test.js"
   },
   "engines": { "node": "22" },
   "dependencies": {
