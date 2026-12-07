@@ -51,7 +51,12 @@ Ogni sessione controlla l'account prima e dopo le operazioni asincrone e anche d
 
 Il limite è **20 MiB per singolo file** e **20 MiB per copia JSON dei dati**. Superarlo genera un messaggio e mantiene la modifica locale in attesa; non viene pubblicata una copia parziale.
 
-La cancellazione di un sopralluogo è una revisione con `del: true`. Le vecchie copie e i file immutabili restano conservati per non distruggere una versione ancora necessaria a un dispositivo offline o a un conflitto. Questa versione non applica una pulizia automatica della cronologia né elimina fisicamente i vecchi oggetti dal bucket; il loro spazio occupato deve essere considerato nel controllo dei consumi.
+La cancellazione di un sopralluogo è una revisione con `del: true`. Come nelle Foto dell'iPhone, l'impianto resta **3 giorni in «Eliminati di recente»** (dal 7/12/2026):
+
+- **Sul dispositivo** (`pwa_cloud.js`, «Eliminati di recente»): la riga `cloud` conserva l'ultima copia completa (`trash.snapshot`) e tavole, foto e audio restano. Vale anche per un impianto eliminato su un altro dispositivo dello stesso account e per l'uso senza account. «Ripristina» rimette documenti e allegati in una sola transazione e l'impianto torna da sincronizzare; se il server ha già cancellato i file, li ricarica dal dispositivo. Dopo 3 giorni (all'avvio e quando l'app torna in primo piano, al massimo una volta all'ora) o con «Elimina ora» i file vengono cancellati davvero, tranne quelli usati da un altro impianto (documenti, revisioni locali, conflitti, altri eliminati, per esempio una copia dello stesso sopralluogo). Gli impianti in conflitto aspettano la scelta. Quelli eliminati con la versione precedente, che non teneva la copia per il ripristino, vengono puliti al primo avvio.
+- **Sul server** (`firebase/functions/eliminati.js`, funzione `pulisciEliminati` ogni notte alle 3:40): se dopo 3 giorni dalla cancellazione (`upd`) l'impianto è ancora eliminato, prima scrive una revisione in più (sempre eliminata, `dev: server`), poi cancella `users/{uid}/surveys/{sid}/` (file e copie) e infine segna `pulito: true`. La revisione in più respinge un ripristino che stava partendo proprio allora: il dispositivo rilegge, dimentica i controlli già fatti sui file (`forget` in `pwa_cloud_backend.js`) e li ricarica. Il riferimento in Firestore resta, così i dispositivi offline ricevono comunque la cancellazione. Lo spazio usato scende con `scontaSpazio` (cancellazione di ogni file). Elenco o pulizia a mano da Cloud Shell: `node prove/pulisci_eliminati.js` (solo elenco) o `--esegui`.
+
+Le copie e i file delle revisioni precedenti di un impianto ancora in uso restano sul server: non c'è una pulizia della cronologia.
 
 ## Backend verificato
 

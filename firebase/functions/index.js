@@ -15,6 +15,8 @@
 // predefinito delle funzioni (sopralux-64b29@appspot.gserviceaccount.com), che va invitato nella Play Console
 // con i permessi «Visualizzare dati finanziari» e «Gestire ordini e abbonamenti». Nessuna chiave.
 // contaSpazio: somma lo spazio occupato da ogni account in Storage (spazio.js); il limite lo scrive verificaAcquisti.
+// scontaSpazio: toglie dal totale i file cancellati (impianti eliminati da più di 3 giorni, account eliminati).
+// pulisciEliminati: ogni notte cancella i file degli impianti eliminati da più di 3 giorni e non ripristinati (eliminati.js).
 // Pubblicazione: firebase deploy --only functions   (dalla cartella principale del repo)
 const functions = require('firebase-functions/v1');
 const { initializeApp } = require('firebase-admin/app');
@@ -23,6 +25,7 @@ const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { getStorage } = require('firebase-admin/storage');
 const acquisti = require('./acquisti');
 const spazio = require('./spazio');
+const eliminati = require('./eliminati');
 
 initializeApp();
 const adesso = () => FieldValue.serverTimestamp();
@@ -102,5 +105,21 @@ exports.contaSpazio = regione
   .storage.bucket('sopralux-64b29.firebasestorage.app').object()
   .onFinalize(async obj => {
     if (!spazio.uidDi(obj && obj.name)) return;
-    await spazio.contaFile(getFirestore(), obj.name, Number(obj.size) || 0, adesso);
+    await spazio.contaFile(getFirestore(), obj.name, Number(obj.size) || 0, adesso, obj.generation || null);
+  });
+
+exports.scontaSpazio = regione
+  .runWith({ timeoutSeconds: 60, memory: '256MB' })
+  .storage.bucket('sopralux-64b29.firebasestorage.app').object()
+  .onDelete(async obj => {
+    if (!spazio.uidDi(obj && obj.name)) return;
+    await spazio.scontaFile(getFirestore(), obj.name, adesso, obj.generation || null);
+  });
+
+exports.pulisciEliminati = regione
+  .runWith({ timeoutSeconds: 540, memory: '512MB' })
+  .pubsub.schedule('every day 03:40').timeZone('Europe/Rome')
+  .onRun(async () => {
+    const esito = await eliminati.pulisci(getFirestore(), getStorage().bucket(), { log: (m, x) => functions.logger.warn(m, x) });
+    functions.logger.info('Impianti eliminati da più di 3 giorni: pulizia', esito);
   });

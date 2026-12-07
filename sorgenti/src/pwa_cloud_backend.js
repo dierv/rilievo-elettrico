@@ -124,6 +124,12 @@ const CloudBackend = (() => {
     }
 
     function root(sid) { return 'users/' + uid + '/surveys/' + identifier(sid, 'Sopralluogo'); }
+    // Un impianto eliminato da più di 3 giorni perde i file sul server (funzione pulisciEliminati):
+    // dopo una cancellazione o una revisione persa non ci si fida più dei controlli già fatti.
+    function forget(sid) {
+      const prefix = 'users/' + uid + '/surveys/' + sid + '/';
+      for (const path of [...verified.keys()]) if (path.startsWith(prefix)) verified.delete(path);
+    }
     function filePath(sid, file) { return root(sid) + '/files/' + hashValue(file.sha256); }
     function snapshotPath(sid, hash) { return root(sid) + '/snapshots/' + hashValue(hash) + '.json'; }
     function headRef(sid) { return sdk.doc(db, 'users', uid, 'surveys', identifier(sid, 'Sopralluogo')); }
@@ -150,7 +156,9 @@ const CloudBackend = (() => {
       check(guard, true);
       const snapshot = await sdk.getDocFromServer(headRef(sid));
       check(guard);
-      return snapshot.exists() ? parseHead(sid, snapshot.data()) : null;
+      const head = snapshot.exists() ? parseHead(sid, snapshot.data()) : null;
+      if (head && head.deleted) forget(sid);
+      return head;
     }
 
     function watchHeads(nextHeads, onError) {
@@ -161,6 +169,7 @@ const CloudBackend = (() => {
           // Non consegnare una vista parziale con serverTimestamp ancora pendenti.
           if (snapshot.metadata && snapshot.metadata.hasPendingWrites) return;
           const heads = snapshot.docs.map(document => parseHead(document.id, document.data()));
+          for (const head of heads) if (head.deleted) forget(head.id);
           nextHeads(heads, { fromCache: !!(snapshot.metadata && snapshot.metadata.fromCache) });
         } catch (error) {
           if (active && error.code !== 'sync/session-ended' && onError) onError(error);
@@ -298,6 +307,7 @@ const CloudBackend = (() => {
         return { ok: true, head: parseHead(sid, data) };
       });
       check(guard);
+      if (!result.ok || deleted) forget(sid);
       if (!result.ok) return result;
       // La transazione è già riuscita. Un errore di questa lettura aggiuntiva
       // non trasforma un commit riuscito in un invio fallito. Non attribuire

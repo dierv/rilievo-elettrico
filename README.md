@@ -19,6 +19,7 @@ Indirizzo: **https://dierv.github.io/rilievo-elettrico/**
   - `esportazioni/` (ZIP con DXF, CSV, PNG).
 - **"Recupera dalla cartella"** reimporta i sopralluoghi, per esempio su un tablet nuovo.
 - **"Backup completo"** (nel Computo) crea un unico ZIP con tutto il sopralluogo.
+- **Eliminati di recente**: un sopralluogo eliminato resta 3 giorni in fondo all'elenco, in «Eliminati di recente», da dove si ripristina. Poi tavole, foto e note audio vengono cancellate davvero, dal dispositivo e dall'archivio sul server, e lo spazio torna libero. «Elimina ora» lo cancella subito dal dispositivo.
 
 In questo repository c'è solo l'app: nessun dato dei rilievi.
 

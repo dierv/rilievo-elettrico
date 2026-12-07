@@ -236,6 +236,7 @@ const PwaCloud = {
           if (previous?.hash !== hash || previous?.deleted) {
             const row = await IDB.get('docs', id === '_sopralux_library' ? base() + '/lib' : base() + '/' + id);
             const state = { ...previous, id, version: (previous?.version || 0) + 1, snapshot, hash, deleted: false, modifiedAt: row?.data?.updated || row?.ts || Date.now(), name: id === '_sopralux_library' ? 'Libreria simboli' : snapshot.survey.name, base: previous?.base || null, conflict: previous?.conflict || null };
+            delete state.trash; // di nuovo in elenco: non è più tra gli eliminati
             if (epoch !== this.documentEpoch) continue;
             const saved = await this.updateState(id, current => ({ ...state, base: current?.base || null, conflict: current?.conflict || null }), () => epoch === this.documentEpoch);
             if (!saved) continue;
@@ -317,6 +318,9 @@ const PwaCloud = {
           const previous = request.result || null;
           if (!guard() || (previous?.version ?? null) !== expectedVersion || (applies && (Sync.pending() || this.remoteApplyBusy() || this.captureWanted.has(id)))) return;
           next = { ...(previous || { id }), ...patch, id, version: (previous?.version || 0) + 1 };
+          // Eliminato su un altro dispositivo: anche qui resta 3 giorni tra gli «Eliminati di recente».
+          if (applies && next.deleted && previous && !previous.deleted && !previous.trash && id !== '_sopralux_library') next.trash = this.trashEntry(previous);
+          if (!next.deleted) delete next.trash;
           if (applies) {
             const docs = tx.objectStore('docs'); const blobs = tx.objectStore('blobs');
             if (id === '_sopralux_library') {
@@ -348,7 +352,7 @@ const PwaCloud = {
     const s = this.json(patch.snapshot); const root = base() + '/' + id;
     const fileByHash = new Map(files.map(file => [file.sha256, file]));
     const attach = object => {
-      const file = fileByHash.get(object.cloudFile); if (!file) return;
+      const file = fileByHash.get(object.cloudFile); if (!file || !this.uid) return; // senza account (ripristino dagli eliminati) il file resta solo locale
       object.asset = `users/${this.uid}/surveys/${id}/files/${file.sha256}`; object.local = false;
     };
     for (const plan of s.survey.plans || []) attach(plan);
@@ -362,7 +366,7 @@ const PwaCloud = {
     put(root, { type: 'survey', ...s.survey, ...localMeta, updated: patch.modifiedAt || Date.now(), stats: { plans: s.survey.plans.length, rooms: s.rooms.length, done: s.rooms.filter(r => r.done).length, items: s.items.filter(i => !i.hint).length, photos: s.photos.length } });
     for (const plan of s.survey.plans) put(root + '/plans/' + plan.id, { type: 'plan', id: plan.id, rooms: s.rooms.filter(r => r.planId === plan.id), items: s.items.filter(i => i.planId === plan.id && !i.photoId), draws: s.draws.filter(d => d.planId === plan.id), vnotes: s.vnotes.filter(n => n.planId === plan.id) });
     for (const photo of s.photos) put(root + '/photos/' + photo.id, { type: 'photo', ...photo, items: s.items.filter(i => i.photoId === photo.id) });
-    for (const [key, closure] of Object.entries(s.closure)) put(root + '/closure/' + key, closure);
+    for (const [key, closure] of Object.entries(s.closure || {})) put(root + '/closure/' + key, closure);
     for (const file of files) {
       const row = { id: '__file_' + file.sha256, logicalId: file.localId, blob: file.blob, sha256: file.sha256, sid: id, kind: file.kind, ref: file.ref, ts: patch.modifiedAt || Date.now() };
       blobs.put(row);
@@ -383,7 +387,7 @@ const PwaCloud = {
       for (const value of AudURL.values()) URL.revokeObjectURL(value.url);
       AudURL.clear(); await restoreLocalUrls();
       if (wasOpen) {
-        if (state.deleted) { S.sv = null; S.planImg = {}; await loadSurveyList(); renderHome(); toast('Impianto eliminato sull’altro dispositivo.'); }
+        if (state.deleted) { S.sv = null; S.planImg = {}; await loadSurveyList(); renderHome(); toast('Impianto eliminato sull’altro dispositivo: per 3 giorni lo ritrovi in «Eliminati di recente».', false, 6000); }
         else {
           await this.originalOpenSurvey(id);
           // showSurvey avvia il caricamento della prima tavola senza attenderlo.
@@ -414,6 +418,11 @@ const PwaCloud = {
     if (this.started || !this.prepared) return;
     this.started = true;
     await this.captureAll();
+    this.purgeTrash().catch(error => console.warn('pulizia degli eliminati', error)); // scaduti i 3 giorni: foto e tavole via dal dispositivo
+    if (!this.trashListening) {
+      this.trashListening = true;
+      document.addEventListener('visibilitychange', () => { if (!document.hidden && !this.switching && Date.now() - (this.purgedAt || 0) > 3600e3) this.purgeTrash().catch(error => console.warn('pulizia degli eliminati', error)); });
+    }
     if ((FirebaseAccount.user?.uid || null) !== this.uid) { this.accountChanged(); return; }
     if (!this.uid) { this.refresh(); return; }
     this.loadSpace(true);
@@ -653,16 +662,19 @@ Object.assign(PwaCloud, {
   },
   async deleteProject(id) {
     const project = S.surveys.find(s => s.id === id); if (!project) return;
-    if (!await askConfirm(`Eliminare «${project.name}»${this.uid ? ' anche dagli altri dispositivi di questo account' : ' da questo dispositivo'}?`, 'Elimina', true)) return;
+    if (!await askConfirm(`Eliminare «${project.name}»${this.uid ? ' anche dagli altri dispositivi di questo account' : ''}? Per 3 giorni lo ritrovi in «Eliminati di recente», poi viene cancellato con tavole e foto.`, 'Elimina', true)) return;
     if (!await Sync.drain()) return;
     if (this.activities) { toast('Attendi il completamento dell’operazione in corso.', true); return; }
+    // La copia del cestino è l'ultima revisione locale completa: prima finisce la cattura in corso.
+    await this.captureTail; if (this.captureWanted.has(id)) await this.capture([id]);
     const root = base() + '/' + id;
     await new Promise((resolve, reject) => {
       const tx = IDB.db.transaction(['docs', 'cloud'], 'readwrite');
       const cloud = tx.objectStore('cloud'), docs = tx.objectStore('docs'); const get = cloud.get(id);
       get.onsuccess = () => {
         const state = get.result;
-        cloud.put({ ...state, id, version: (state?.version || 0) + 1, name: project.name, snapshot: null, hash: '', deleted: true, modifiedAt: Date.now(), base: state?.base || null, conflict: state?.conflict || null });
+        const trash = state?.trash || this.trashEntry({ ...state, name: project.name, snapshot: state?.deleted ? null : state?.snapshot });
+        cloud.put({ ...state, id, version: (state?.version || 0) + 1, name: project.name, snapshot: null, hash: '', deleted: true, modifiedAt: Date.now(), base: state?.base || null, conflict: state?.conflict || null, trash });
         const cursor = docs.openCursor(); cursor.onsuccess = () => { const row = cursor.result; if (!row) return; if (row.key === root || String(row.key).startsWith(root + '/')) row.delete(); row.continue(); };
       };
       tx.oncomplete = () => { this.documentEpoch++; resolve(); };
@@ -786,6 +798,8 @@ Object.assign(PwaCloud, {
       S.sv = null; S.planImg = {}; AIQ.stop(); await loadSurveyList(); renderHome();
     };
     deleteSurvey = id => this.deleteProject(id).catch(error => { this.localError = this.message(error); toast(this.localError, true); });
+    const originalRenderHome = renderHome;
+    renderHome = (...args) => { const result = originalRenderHome(...args); this.renderTrashLink(); return result; }; // «Eliminati di recente» in fondo all'elenco
     for (const [name, fn] of Object.entries({ importSnapshot, importPlanFile, addPhotos, runAI, readQuadroDet, withClosureData, photoPlanFlow })) {
       const wrapped = this.activity(fn);
       if (name === 'importSnapshot') importSnapshot = wrapped;
@@ -821,6 +835,184 @@ Object.assign(PwaCloud, {
       button.textContent = status.text; button.onclick = this.localError ? () => this.syncNow() : this.statusValue.conflicts ? () => this.showConflicts() : null;
     };
     window.addEventListener('online', () => { if (this.prepared && !this.switching) this.syncNow().catch(error => { this.error = this.message(error); this.refresh(); }); });
+  },
+});
+
+/* ---- Eliminati di recente: come le Foto dell'iPhone ----
+   Un impianto eliminato (qui o su un altro dispositivo dello stesso account) resta 3 giorni nella riga «cloud»
+   con l'ultima copia completa (trash.snapshot); tavole, foto e audio restano sul dispositivo e si può ripristinare.
+   Dopo 3 giorni (o con «Elimina ora») i file vengono cancellati davvero. Restano i file usati da un altro impianto,
+   anche se è ancora tra gli eliminati: per esempio una copia dello stesso sopralluogo.
+   Sul server la pulizia la fa la funzione pulisciEliminati (firebase/functions/eliminati.js), sempre dopo 3 giorni. */
+Object.assign(PwaCloud, {
+  TRASH_MS: 3 * 24 * 3600 * 1000,
+  trashEntry(state) {
+    const snapshot = state?.snapshot || null;
+    return { at: Date.now(), name: state?.name || snapshot?.survey?.name || '', snapshot };
+  },
+  async trashList() {
+    const rows = await IDB.all('cloud');
+    return rows.filter(row => row.deleted && row.trash && row.id !== '_sopralux_library').sort((a, b) => (Number(b.trash.at) || 0) - (Number(a.trash.at) || 0));
+  },
+  trashLeft(row) {
+    const ms = (Number(row.trash.at) || 0) + this.TRASH_MS - Date.now();
+    if (ms <= 3600e3) return 'a breve';
+    const hours = Math.ceil(ms / 3600e3);
+    if (hours <= 24) return hours === 1 ? 'tra un’ora' : `tra ${hours} ore`;
+    const days = Math.ceil(hours / 24);
+    return days === 1 ? 'tra un giorno' : `tra ${days} giorni`;
+  },
+  async renderTrashLink() {
+    const token = (this.trashToken = (this.trashToken || 0) + 1);
+    let list; try { list = await this.trashList(); } catch (error) { return; }
+    const L = $('#hList');
+    if (token !== this.trashToken || !L || typeof L.insertAdjacentHTML !== 'function') return;
+    const old = L.querySelector('#hTrash'); if (old) old.closest('.card')?.remove();
+    if (!list.length) return;
+    L.insertAdjacentHTML('beforeend', `<div class="card" style="display:flex;align-items:center;justify-content:center"><button id="hTrash">Eliminati di recente (${list.length})</button></div>`);
+    L.querySelector('#hTrash').onclick = () => this.showTrash();
+  },
+  async showTrash() {
+    const list = await this.trashList();
+    const when = t => { try { return new Date(t).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch (error) { return ''; } };
+    const card = row => {
+      const snap = row.trash.snapshot, sv = snap?.survey || {};
+      const info = [sv.client, sv.address].filter(Boolean).join(' • ');
+      const plans = (sv.plans || []).length, counts = snap ? `${plans} ${plans === 1 ? 'tavola' : 'tavole'} · ${(snap.photos || []).length} foto` : '';
+      return `<div class="card" data-id="${esc(row.id)}" style="margin-top:10px"><b>${esc(row.trash.name || row.name || sv.name || 'Impianto')}</b>${info ? `<div class="mut small">${esc(info)}</div>` : ''}
+        <div class="mut small">Eliminato il ${esc(when(row.trash.at))}${counts ? ' · ' + counts : ''} · cancellazione definitiva ${esc(this.trashLeft(row))}</div>
+        <div class="row wrap" style="gap:8px;margin-top:8px">${snap ? '<button class="sm pri" data-act="restore">Ripristina</button>' : ''}<button class="sm danger" data-act="purge">Elimina ora</button></div></div>`;
+    };
+    const body = openModal(`<h3>Eliminati di recente</h3><div class="mut small">Gli impianti eliminati restano qui 3 giorni, poi vengono cancellati definitivamente con tavole, foto e note audio${this.uid ? ', anche dall’archivio sul server' : ''}.</div>
+      ${list.length ? list.map(card).join('') : '<p>Nessun impianto eliminato.</p>'}
+      <div class="acts"><button id="trashClose">Chiudi</button></div>`, true);
+    body.querySelector('#trashClose').onclick = closeModal;
+    body.querySelectorAll('[data-act]').forEach(button => button.onclick = async () => {
+      const id = button.closest('[data-id]').dataset.id, row = list.find(r => r.id === id);
+      body.querySelectorAll('[data-act]').forEach(b => { b.disabled = true; });
+      closeModal();
+      try {
+        if (button.dataset.act === 'restore') { await this.restoreProject(id); return; }
+        const name = row?.trash.name || row?.name || 'questo impianto';
+        if (!await askConfirm(`Eliminare definitivamente «${name}» da questo dispositivo? Non si potrà più ripristinare da qui.`, 'Elimina ora', true)) return;
+        if (await this.purgeTrash([id])) toast('Eliminato definitivamente da questo dispositivo.');
+        else toast('Non è stato possibile eliminarlo adesso: riprova tra poco.', true);
+        this.renderTrashLink();
+      } catch (error) { toast(this.message(error), true, 8000); }
+    });
+  },
+  // Ripristino: tavole, locali, foto e note tornano come erano; con l'account si sincronizza di nuovo
+  // (se il server ha già cancellato i file, li ricarica da qui).
+  async restoreProject(id) {
+    if (this.switching || this.locked) return false;
+    if (this.activities) { toast('Attendi il completamento dell’operazione in corso.', true); return false; }
+    if (this.purging) await this.purging.catch(() => {});
+    const row = await IDB.get('cloud', id);
+    if (!row?.deleted || !row.trash) return false;
+    const snapshot = row.trash.snapshot ? this.json(row.trash.snapshot) : null;
+    if (!snapshot?.survey) { toast('Questo impianto non si può ripristinare: puoi solo eliminarlo definitivamente.', true, 6000); return false; }
+    snapshot.closure ||= {};
+    const live = file => (file.kind === 'plan' ? snapshot.survey.plans || [] : file.kind === 'photo' ? snapshot.photos || [] : snapshot.vnotes || []).some(object => object.id === file.ref && object.cloudFile === file.sha256);
+    const files = [];
+    for (const file of snapshot.files || []) {
+      const stored = await IDB.get('blobs', '__file_' + file.sha256);
+      const alias = live(file) ? await IDB.get('blobs', file.localId) : null;
+      if (stored?.blob && (!live(file) || (alias?.blob && alias.sha256 === file.sha256))) continue;
+      let blob = await this.readLocalBlob(file);
+      if (!blob && this.remote && this.current()) { try { blob = await this.remote.getFile(id, file, () => this.current()); } catch (error) { blob = null; } }
+      if (!blob) { toast('Su questo dispositivo mancano alcune foto o tavole di questo impianto: non si può ripristinare.', true, 7000); return false; }
+      files.push({ ...file, blob });
+    }
+    const hash = await CloudSyncProtocol.hash(snapshot), at = Date.now();
+    const restored = await new Promise((resolve, reject) => {
+      const tx = IDB.db.transaction(['cloud', 'docs', 'blobs'], 'readwrite'); let written = false;
+      const get = tx.objectStore('cloud').get(id);
+      get.onsuccess = () => {
+        const current = get.result;
+        if (!current || !current.deleted || current.version !== row.version) { tx.abort(); return; }
+        const next = { ...current, version: current.version + 1, snapshot, hash, deleted: false, modifiedAt: at, name: snapshot.survey.name || current.name };
+        delete next.trash;
+        tx.objectStore('cloud').put(next);
+        this.writeSnapshotTransaction(tx.objectStore('docs'), tx.objectStore('blobs'), id, { snapshot, modifiedAt: at }, files);
+        written = true;
+      };
+      tx.oncomplete = () => { this.documentEpoch++; resolve(true); };
+      tx.onabort = () => written ? reject(tx.error || new Error('Ripristino non salvato sul dispositivo.')) : resolve(false);
+    });
+    if (!restored) { toast('L’impianto è cambiato nel frattempo: riapri «Eliminati di recente».', true, 6000); return false; }
+    await this.capture([id]);
+    this.engine?.notifyLocal(id);
+    await restoreLocalUrls(); await loadSurveyList(); renderHome();
+    toast(`«${snapshot.survey.name || 'Impianto'}» ripristinato.`);
+    return true;
+  },
+  // Cancellazione definitiva dal dispositivo. Senza «only»: gli eliminati da più di 3 giorni e quelli eliminati
+  // con la versione precedente dell'app (che non teneva la copia per il ripristino). Con «only»: subito quelli.
+  // I file usati da altri impianti (documenti, revisioni locali, conflitti, altri eliminati) restano.
+  purgeTrash(only = null) {
+    const run = async () => {
+      if (this.switching || !IDB.db) return 0;
+      this.purgedAt = Date.now();
+      const now = Date.now(), pre = base() + '/';
+      const [rows, docs, blobs] = await Promise.all([IDB.all('cloud'), IDB.all('docs'), IDB.all('blobs')]);
+      const busy = id => this.uploadingSids?.get(id) || [...(this.failedAssets?.values() || [])].some(file => file.sid === id);
+      const due = rows.filter(row => row.deleted && row.id !== '_sopralux_library' && !row.conflict && !busy(row.id)
+        && !docs.some(d => d.path === pre + row.id)
+        && (only ? only.includes(row.id) : row.trash ? now - (Number(row.trash.at) || 0) >= this.TRASH_MS : blobs.some(b => b.sid === row.id)));
+      if (!due.length) return 0;
+      const dueIds = new Set(due.map(row => row.id));
+      const keep = new Set();
+      const walk = value => {
+        if (typeof value === 'string') keep.add(value);
+        else if (Array.isArray(value)) { for (const v of value) if (v && typeof v !== 'number') walk(v); }
+        else if (value && typeof value === 'object' && !(value instanceof Blob)) for (const v of Object.values(value)) walk(v);
+      };
+      for (const d of docs) { const top = d.path.startsWith(pre) ? d.path.slice(pre.length).split('/')[0] : null; if (!dueIds.has(top)) walk(d.data); }
+      for (const row of rows) if (!dueIds.has(row.id)) walk([row.snapshot, row.conflict, row.trash]);
+      for (const b of blobs) if (!dueIds.has(b.sid) && !String(b.id).startsWith('__file_')) { if (b.sha256) keep.add(b.sha256); if (b.ref) keep.add(b.ref); }
+      const owner = new Map(); // impronta → impianto eliminato che la usava
+      for (const row of due) for (const file of row.trash?.snapshot?.files || []) if (file.sha256 && !owner.has(file.sha256)) owner.set(file.sha256, row.id);
+      for (const b of blobs) if (dueIds.has(b.sid) && b.sha256 && !owner.has(b.sha256)) owner.set(b.sha256, b.sid);
+      const plan = new Map(due.map(row => [row.id, []]));
+      for (const b of blobs) {
+        const key = String(b.id);
+        if (key.startsWith('__file_')) {
+          const sha = b.sha256 || key.slice(7), who = dueIds.has(b.sid) ? b.sid : owner.get(sha);
+          if (who && !keep.has(sha)) plan.get(who).push(key);
+        } else if (dueIds.has(b.sid) && !(b.ref && keep.has(b.ref))) plan.get(b.sid).push(key); // alias (photo_<id>…): resta solo se un altro impianto usa lo stesso oggetto
+      }
+      const removed = [];
+      const ok = await new Promise((resolve, reject) => {
+        const tx = IDB.db.transaction(['cloud', 'docs', 'blobs'], 'readwrite');
+        const cloud = tx.objectStore('cloud'), docStore = tx.objectStore('docs'), blobStore = tx.objectStore('blobs');
+        let waiting = due.length * 2, valid = true, aborted = false;
+        const checked = () => {
+          if (--waiting) return;
+          if (!valid) { aborted = true; tx.abort(); return; } // cambiato nel frattempo (ripristino, nuova revisione): si riprova più avanti
+          for (const row of due) {
+            const next = { ...row, version: (row.version || 0) + 1, snapshot: null };
+            delete next.trash;
+            cloud.put(next);
+            for (const key of plan.get(row.id)) { blobStore.delete(key); removed.push(key); }
+          }
+        };
+        for (const row of due) {
+          const c = cloud.get(row.id); c.onsuccess = () => { const v = c.result; if (!v || !v.deleted || v.version !== row.version || v.conflict) valid = false; checked(); };
+          const d = docStore.get(pre + row.id); d.onsuccess = () => { if (d.result) valid = false; checked(); };
+        }
+        tx.oncomplete = () => resolve(true);
+        tx.onabort = () => aborted ? resolve(false) : reject(tx.error || new Error('Pulizia degli eliminati non salvata.'));
+      });
+      if (!ok) return 0;
+      for (const key of removed) { const url = Uploads.localUrls.get(key); if (url) { URL.revokeObjectURL(url); Uploads.localUrls.delete(key); } }
+      return due.length;
+    };
+    const previous = this.purging || Promise.resolve();
+    const current = previous.catch(() => {}).then(run);
+    this.purging = current;
+    const clear = () => { if (this.purging === current) this.purging = null; };
+    current.then(clear, clear);
+    return current;
   },
 });
 

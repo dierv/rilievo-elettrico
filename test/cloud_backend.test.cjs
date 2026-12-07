@@ -271,3 +271,34 @@ test('JSON canonica coincide con il protocollo del motore, anche per chiavi nume
   value.items = [{ n: -0, a: 1e21, b: 0.00000001, pts: [[0, 1], [2, 3]] }];
   assert.equal(h.backend.canonicalStringify(value), protocol.stringify(value));
 });
+
+test('dopo la pulizia del server (impianto eliminato da 3 giorni) il ripristino ricarica i file invece di fidarsi dei controlli vecchi', async () => {
+  const h = harness();
+  const file = await h.file('photo1', 'foto da ripristinare');
+  const value = h.project([file]);
+  assert.equal((await h.publish(value)).ok, true); // il controllo «file già online» resta in memoria
+  // Un altro dispositivo elimina l'impianto; dopo 3 giorni il server cancella i file e passa alla revisione 3.
+  const head = 'users/alice/surveys/survey1';
+  h.docs.set(head, { ...h.docs.get(head), rev: 3, del: true, hash: '', snapshotHash: '', snapshotPath: '', dev: 'server', pulito: true });
+  for (const key of [...h.objects.keys()]) if (key.startsWith(head + '/')) h.objects.delete(key);
+  const uploads = () => h.events.filter(event => event.type === 'upload' && event.location.includes('/files/')).length;
+  // Revisione di partenza superata: la pubblicazione non passa e i controlli di quell'impianto si azzerano.
+  assert.equal((await h.publish(value, 1)).ok, false);
+  const restored = await h.publish(value, 3);
+  assert.equal(restored.ok, true);
+  assert.equal(uploads(), 2);
+  assert.ok(h.objects.has(head + '/files/' + file.sha256));
+});
+
+test('una cancellazione letta dal server azzera i controlli dei file di quell’impianto', async () => {
+  const h = harness();
+  const file = await h.file('photo1', 'foto');
+  const value = h.project([file]);
+  await h.publish(value);
+  const head = 'users/alice/surveys/survey1';
+  h.docs.set(head, { ...h.docs.get(head), rev: 2, del: true, hash: '', snapshotHash: '', snapshotPath: '' });
+  for (const key of [...h.objects.keys()]) if (key.startsWith(head + '/')) h.objects.delete(key);
+  assert.equal((await h.remote.getHead('survey1')).deleted, true);
+  assert.equal((await h.publish(value, 2)).ok, true);
+  assert.ok(h.objects.has(head + '/files/' + file.sha256), 'Il file è stato ricaricato');
+});
