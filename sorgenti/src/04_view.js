@@ -107,8 +107,13 @@ function draw() {
   const P = curPlan(); S.disp = new Map(); colBtnUpdate();
   if (!P) { x.fillStyle = '#5d6672'; x.font = '16px sans-serif'; x.textAlign = 'center'; x.fillText('Aggiungi una tavola con "+ Tavola" (PDF, DXF o foto della pianta)', W / 2, H / 2); return; }
   const im = S.planImg[P.id]; const v = S.view; S.planDark = !!(im && im.dark);
-  if (im) { x.save(); x.translate(v.tx, v.ty); if (v.r) x.rotate(v.r); x.scale(v.s, v.s); x.imageSmoothingEnabled = v.s < 1.5; x.drawImage(im.canvas, 0, 0); x.restore(); }
+  if (im) {
+    x.save(); x.translate(v.tx, v.ty); if (v.r) x.rotate(v.r); x.scale(v.s, v.s); x.imageSmoothingEnabled = v.s < 1.5 || (VEC.pid === P.id && !!VEC.src); x.drawImage(im.canvas, 0, 0); // con l'originale, in attesa del ridisegno: sfumata invece che a quadretti
+    const vt = vecTileFor(P, im); if (vt) { x.imageSmoothingEnabled = true; x.drawImage(vt.c, vt.x0, vt.y0, vt.w, vt.h); } // zona inquadrata ridisegnata nitida dall'originale
+    x.restore();
+  }
   else { x.fillStyle = '#5d6672'; x.font = '15px sans-serif'; x.textAlign = 'center'; x.fillText('Carico la planimetria…', W / 2, H / 2); }
+  try { vecTick(P, im, W, H, dpr); } catch (e) { console.warn("tavola nitida", e); }
   const k = ppm(P); const mpx = k * v.s; // px schermo per metro
   // stanze
   const ed = editingRoom();
@@ -444,7 +449,7 @@ function drawLoupe(x, W, H, P, im, hv) { // lente d'ingrandimento sopra il dito,
   const s = S.view.s * Z;
   x.save(); x.beginPath(); x.arc(lx, ly, LR, 0, 7); x.clip(); x.fillStyle = '#fff'; x.fillRect(lx - LR, ly - LR, 2 * LR, 2 * LR);
   x.translate(lx, ly); if (vr()) x.rotate(vr()); x.scale(s, s); x.translate(-hv.x, -hv.y);
-  if (im) { x.imageSmoothingEnabled = s < 1.5; x.drawImage(im.canvas, 0, 0); }
+  if (im) { x.imageSmoothingEnabled = s < 1.5; x.drawImage(im.canvas, 0, 0); const vt = vecTileFor(P, im); if (vt) { x.imageSmoothingEnabled = true; x.drawImage(vt.c, vt.x0, vt.y0, vt.w, vt.h); } }
   x.lineWidth = 2 / s;
   for (const r of roomsOfPlan(P.id)) { x.beginPath(); r.poly.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1])); x.closePath(); x.strokeStyle = 'rgba(37,99,235,.8)'; x.stroke(); }
   const T = S.tmp || {}; const tp = T.poly || T.line || T.cal;

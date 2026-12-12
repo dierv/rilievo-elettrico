@@ -55,7 +55,7 @@ async function importPdf(file) {
       const c = newCanvas(Math.round(vp.width), Math.round(vp.height));
       await page.render({ canvasContext: c.getContext('2d'), viewport: vp, background: 'rgb(255,255,255)' }).promise;
       const ppmV = sc ? (1000 / sc) / PT_MM * scale : null;
-      closeModal(); await addPlan({ name: nm, src: 'pdf', canvas: c, ppm: ppmV, srcName: file.name + ' p.' + pg });
+      closeModal(); await addPlan({ name: nm, src: 'pdf', canvas: c, ppm: ppmV, srcName: file.name + ' p.' + pg, vec: { kind: 'pdf', page: pg, scale }, vecBlob: new Blob([file], { type: 'application/pdf' }) });
     } catch (e) { closeModal(); toast('Errore PDF: ' + (e.message || e), true, 6000); }
   };
 }
@@ -210,15 +210,20 @@ async function addDxfColors(P) { // tavola DXF importata prima dei colori: si ri
   toast('Lettura del DXF…', false, 8000); await needLib('dxf');
   let dx; try { dx = new window.DxfParser().parseSync(await file.text()); } catch (e) { toast('DXF non leggibile: ' + (e.message || e), true, 6000); return; }
   const prims = dxfCollect(dx); if (!prims.length) { toast('Il DXF non contiene geometrie nello spazio modello', true); return; }
-  const d = P.dxf; const same = b => { const tx = (b.maxX - b.minX) * 0.02, ty = (b.maxY - b.minY) * 0.02; return Math.abs(b.minX - d.minX) <= tx && Math.abs(b.maxY - d.maxY) <= ty && Math.abs(b.maxX - b.minX - P.w / d.s) <= tx * 2; };
-  if (!same(dxfBounds(prims)) && !same(dxfBoundsPct(prims)))
+  const d = P.dxf;
+  if (!dxfSameAs(P, prims))
     if (!await askConfirm('Questo DXF non coincide con la tavola (è un altro disegno o è stato modificato). Usarlo lo stesso?', 'Usa', true)) return;
   const c = renderDxf(prims, d.minX, d.maxY, d.s, P.w, P.h); const blob = await canvasToBlob(c, 'image/png');
+  P.vec = { kind: 'dxf', at: Date.now() }; await vecSave(P, vecPackDxf(prims, d.minX, d.maxY)); // già che c'è: anche la tavola nitida con lo zoom
   P.dxfCol = true; P.asset = null; P.local = true; // finché il nuovo file non è caricato si usa la copia sul dispositivo
   await Uploads.add('plan_' + P.id, blob, 'plan', P.id); Sync.mark('meta');
   ST().dxfCol = true; Sync.mark('lib');
   if (curPlan() === P) setPlanImage(P.id, c);
   colBtnUpdate(); redraw(); toast('Colori del DXF aggiunti alla tavola');
+}
+function dxfSameAs(P, prims) { // lo stesso DXF da cui è nata la tavola: stessa estensione (calcolo di adesso o quello di prima del 13/11)
+  const d = P.dxf; const same = b => { const tx = (b.maxX - b.minX) * 0.02, ty = (b.maxY - b.minY) * 0.02; return Math.abs(b.minX - d.minX) <= tx && Math.abs(b.maxY - d.maxY) <= ty && Math.abs(b.maxX - b.minX - P.w / d.s) <= tx * 2; };
+  return same(dxfBounds(prims)) || same(dxfBoundsPct(prims));
 }
 function pct(arr, q) { const a = arr.slice().sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.max(0, Math.floor(q * (a.length - 1))))]; }
 async function importDxf(file) {
@@ -244,16 +249,17 @@ async function importDxf(file) {
     const u = +b.querySelector('#iU').value, Q = +b.querySelector('#iQ').value, nm = b.querySelector('#iNm').value.trim() || baseName(file);
     const s = Q / Math.max(W, H); const c = renderDxf(prims, minX, maxY, s, Math.ceil(W * s), Math.ceil(H * s));
     closeModal();
-    await addPlan({ name: nm, src: 'dxf', canvas: c, ppm: s / u, dxf: { minX, maxY, s, u }, srcName: file.name, dxfCol: true });
+    await addPlan({ name: nm, src: 'dxf', canvas: c, ppm: s / u, dxf: { minX, maxY, s, u }, srcName: file.name, dxfCol: true, vec: { kind: 'dxf' }, vecBlob: vecPackDxf(prims, minX, maxY) });
   };
 }
 
-async function addPlan({ name, src, canvas, ppm: ppmV, dxf, srcName, jpeg = false, dxfCol = false }) {
+async function addPlan({ name, src, canvas, ppm: ppmV, dxf, srcName, jpeg = false, dxfCol = false, vec = null, vecBlob = null }) {
   const id = uid('pl');
   let blob = jpeg ? null : await canvasToBlob(canvas, 'image/png'); // le foto in JPEG: in PNG peserebbero decine di MB
   if (!blob || blob.size > 19 * 1024 * 1024) blob = await canvasToBlob(canvas, 'image/jpeg', 0.88);
   const plan = { id, name, src, w: canvas.width, h: canvas.height, ppm: ppmV || null, dxf: dxf || null, srcName, local: true, asset: null, created: Date.now(), projV: 2 };
   if (dxfCol) plan.dxfCol = true; // immagine salvata con i colori del DXF
+  if (vec && vecBlob) { plan.vec = { ...vec, at: Date.now() }; await vecSave(plan, vecBlob); } // originale per la tavola nitida con lo zoom (solo su questo dispositivo)
   S.sv.plans.push(plan);
   await Uploads.add('plan_' + id, blob, 'plan', id);
   setPlanImage(id, canvas);
@@ -301,4 +307,206 @@ function colBtnUpdate() {
   const lk = !Lic.can('dxf'), li = b.querySelector('svg.lki'); b.classList.toggle('lk', lk); // lucchetto come sugli altri strumenti da sbloccare
   if (lk && !li) b.insertAdjacentHTML('beforeend', LIC_LOCK); else if (!lk && li) li.remove();
   b.title = !P || !P.dxfCol ? 'Colori del DXF: tocca per aggiungerli (scegli lo stesso file DXF)' : dxfColOn(P) ? 'Colori del DXF: accesi (tocca per tutto nero)' : 'Colori del DXF: spenti (tocca per vederli)';
+}
+
+/* ============ TAVOLA NITIDA CON LO ZOOM ============ */
+// L'immagine della tavola (4096 o 6144 px sul lato lungo) resta la base: si apre subito e serve a esportazioni e AI.
+// Quando lo zoom la ingrandisce, a vista ferma si ridisegna la zona inquadrata dall'originale (il PDF, o le geometrie del DXF)
+// alla risoluzione dello schermo, come fa un lettore PDF. L'originale è il file 'vec_<id tavola>' sul dispositivo (anche nel backup
+// e nella cartella dell'archivio, non sul server): sugli altri dispositivi si aggiunge dal Menu scegliendo lo stesso file.
+const VEC = { pid: null, src: null, loading: null, has: {}, tile: null, task: null, timer: 0, want: null, wantKey: '' };
+const VEC_K = 1.25;     // da quanto ingrandimento dell'immagine di base (px dello schermo per px della tavola) si ridisegna
+const VEC_MAXPX = 9e6;  // pixel massimi di un ridisegno (memoria di tablet e iPhone)
+const VEC_WAIT = 200;   // ms di vista ferma prima di ridisegnare
+
+async function vecSave(P, blob) {
+  await IDB.put('blobs', { id: 'vec_' + P.id, blob, kind: 'vec', ref: P.id, sid: S.sv && S.sv.id, ts: Date.now() });
+  VEC.has[P.id] = true; if (VEC.pid === P.id) vecForget();
+}
+async function vecBlob(pid) { const r = await IDB.get('blobs', 'vec_' + pid); return r && !r.retired && r.blob ? r.blob : null; }
+function vecCancel() { if (VEC.task) { try { VEC.task.cancel(); } catch (e) { } VEC.task = null; } }
+const vecFree = c => { if (c) c.width = c.height = 0; }; // su iPhone e iPad la memoria dei canvas si libera solo così
+function vecDropTile() { if (VEC.tile) { vecFree(VEC.tile.c); VEC.tile = null; } }
+function vecForget() { // libera l'originale e il ridisegno (cambio di tavola, nuovo originale)
+  clearTimeout(VEC.timer); vecCancel();
+  const src = VEC.src; vecDropTile(); VEC.pid = null; VEC.src = null; VEC.loading = null; VEC.want = null; VEC.wantKey = '';
+  if (src && src.doc) { try { src.doc.destroy(); } catch (e) { } }
+}
+async function vecPdf(data) { // apre un PDF con pdf.js
+  await needLib('pdf'); const pdfjs = window.pdfjsLib; pdfjs.GlobalWorkerOptions.workerSrc = LIBS.pdf[1];
+  return await pdfjs.getDocument({ data, isEvalSupported: false }).promise;
+}
+function vecLoad(P) { // originale della tavola aperta: uno solo alla volta in memoria
+  if (VEC.pid === P.id) return VEC.loading;
+  vecForget(); const pid = P.id; VEC.pid = pid;
+  VEC.loading = (async () => {
+    const blob = await vecBlob(pid); if (VEC.pid !== pid) return null;
+    VEC.has[pid] = !!blob; if (!blob) return null;
+    let src;
+    if (P.vec.kind === 'pdf') { const doc = await vecPdf(new Uint8Array(await blob.arrayBuffer())); src = { kind: 'pdf', doc, page: await doc.getPage(P.vec.page || 1) }; }
+    else src = vecUnpackDxf(await blob.arrayBuffer());
+    if (VEC.pid !== pid) { if (src.doc) src.doc.destroy(); return null; }
+    VEC.src = src; redraw(); return src;
+  })().catch(e => { console.warn('tavola nitida', e); if (VEC.pid === pid) VEC.has[pid] = false; return null; });
+  return VEC.loading;
+}
+const vecMode = (P, im) => P.vec.kind === 'pdf' ? 'pdf' : (im.dark ? dxfBg() : 'w') + (dxfColOn(P) ? 'c' : 'm'); // il ridisegno vale per questo aspetto della tavola
+function vecTileFor(P, im) { const t = VEC.tile; return t && t.pid === P.id && P.vec && t.mode === vecMode(P, im) ? t : null; }
+function vecTick(P, im, W, H, dpr) { // dopo ogni disegno della vista: serve un ridisegno nitido della zona inquadrata?
+  if (!P.vec) { VEC.has[P.id] = false; return; }
+  if (!im) return;
+  if (VEC.pid !== P.id) { vecLoad(P); return; }
+  if (!VEC.src) return;
+  const drop = () => { clearTimeout(VEC.timer); vecCancel(); vecDropTile(); VEC.want = null; VEC.wantKey = ''; };
+  const k0 = S.view.s * dpr; if (k0 < VEC_K) { if (VEC.tile || VEC.want) drop(); return; } // l'immagine di base basta
+  const cs = [toB(0, 0), toB(W, 0), toB(0, H), toB(W, H)], xs = cs.map(p => p[0]), ys = cs.map(p => p[1]);
+  const vx0 = Math.max(0, Math.min(...xs)), vy0 = Math.max(0, Math.min(...ys)), vx1 = Math.min(im.w, Math.max(...xs)), vy1 = Math.min(im.h, Math.max(...ys));
+  if (vx1 - vx0 < 1 || vy1 - vy0 < 1) return; // fuori dalla tavola
+  const mx = (vx1 - vx0) * 0.08, my = (vy1 - vy0) * 0.08; // un po' di margine per i piccoli spostamenti
+  let x0 = Math.max(0, vx0 - mx), y0 = Math.max(0, vy0 - my); const x1 = Math.min(im.w, vx1 + mx), y1 = Math.min(im.h, vy1 + my);
+  let k = k0; const area = (x1 - x0) * (y1 - y0); if (area * k * k > VEC_MAXPX) k = Math.sqrt(VEC_MAXPX / area);
+  if (!S.view.r && k === k0) { // pianta dritta: l'angolo del ridisegno cade su un pixel dello schermo, così non viene ricampionato (niente sfocatura)
+    x0 = Math.max(0, (Math.floor((S.view.tx + x0 * S.view.s) * dpr) / dpr - S.view.tx) / S.view.s);
+    y0 = Math.max(0, (Math.floor((S.view.ty + y0 * S.view.s) * dpr) / dpr - S.view.ty) / S.view.s);
+  }
+  if (k < VEC_K) { if (VEC.tile || VEC.want) drop(); return; }
+  const mode = vecMode(P, im), t = vecTileFor(P, im);
+  if (t && t.x0 <= vx0 + 0.5 && t.y0 <= vy0 + 0.5 && t.x0 + t.w >= vx1 - 0.5 && t.y0 + t.h >= vy1 - 0.5 && t.k >= k * 0.9) { // il ridisegno che c'è basta ancora
+    if (VEC.want) { clearTimeout(VEC.timer); vecCancel(); VEC.want = null; VEC.wantKey = ''; }
+    return;
+  }
+  const key = [P.id, mode, x0, y0, x1, y1, k].map(v => typeof v === 'number' ? v.toFixed(2) : v).join('|');
+  if (key === VEC.wantKey) return;
+  clearTimeout(VEC.timer); vecCancel();
+  VEC.wantKey = key; VEC.want = { pid: P.id, mode, x0, y0, x1, y1, k, mono: P.vec.kind !== 'pdf' && !dxfColOn(P), dark: P.vec.kind !== 'pdf' && im.dark ? dxfBg() : null };
+  VEC.timer = setTimeout(vecRender, VEC_WAIT);
+}
+async function vecRender() {
+  const w = VEC.want, src = VEC.src, key = VEC.wantKey; if (!w || !src || VEC.pid !== w.pid) return;
+  const P = planOf(w.pid); if (!P || !P.vec) return;
+  const cw = Math.max(1, Math.ceil((w.x1 - w.x0) * w.k)), ch = Math.max(1, Math.ceil((w.y1 - w.y0) * w.k));
+  const c = newCanvas(cw, ch); const x = c.getContext('2d');
+  const live = () => VEC.wantKey === key && VEC.pid === w.pid;
+  try {
+    if (src.kind === 'pdf') {
+      const vp = src.page.getViewport({ scale: P.vec.scale * w.k });
+      const task = src.page.render({ canvasContext: x, viewport: vp, transform: [1, 0, 0, 1, -w.x0 * w.k, -w.y0 * w.k], background: 'rgb(255,255,255)' });
+      task.onContinue = cont => setTimeout(cont, 0); // a pezzi da 15 ms: penna e dita restano pronte
+      VEC.task = task; await task.promise; if (VEC.task === task) VEC.task = null;
+    } else {
+      if (!await vecDrawDxf(x, src, P.dxf.s, w.x0, w.y0, w.k, cw, ch, live)) { vecFree(c); return; }
+      if (w.mono) toMono(c);
+      if (w.dark) dxfOnDark(c, DXF_BG[w.dark][1]);
+    }
+  } catch (e) { vecFree(c); if (!e || e.name !== 'RenderingCancelledException') console.warn('tavola nitida', e); return; }
+  if (!live()) { vecFree(c); return; } // nel frattempo la vista è cambiata
+  vecDropTile(); VEC.tile = { pid: w.pid, mode: w.mode, x0: w.x0, y0: w.y0, w: cw / w.k, h: ch / w.k, k: w.k, c }; VEC.want = null; redraw();
+}
+
+/* ---- geometrie del DXF in forma compatta (si rileggono in pochi ms, senza rianalizzare il DXF) ---- */
+// [lunghezza intestazione (Uint32)] [intestazione JSON: colori, gruppi per colore, testi] [inizio di ogni linea (Uint32)] [punti x,y (Float32)]
+// coordinate nelle unità del disegno, dall'angolo in alto a sinistra della tavola (minX, maxY) con la y verso il basso
+function vecPackDxf(prims, minX, maxY) {
+  const colIx = new Map(), cols = [], lines = [], tx = [];
+  const ci = k => { const ink = dxfInk(k); if (!colIx.has(ink)) { colIx.set(ink, cols.length); cols.push(ink); } return colIx.get(ink); };
+  for (const q of prims) {
+    if (q.t === 'l' && q.p.length >= 2) lines.push([ci(q.k), q.p]);
+    else if (q.t === 't' && q.s) tx.push({ x: q.p[0] - minX, y: maxY - q.p[1], h: q.h, r: q.r || 0, s: String(q.s), c: ci(q.k) });
+  }
+  lines.sort((a, b) => a[0] - b[0]); // per colore: un solo tratto per colore
+  let np = 0; for (const l of lines) np += l[1].length;
+  const st = new Uint32Array(lines.length + 1), pt = new Float32Array(np * 2), cr = new Array(cols.length + 1).fill(0);
+  let n = 0;
+  lines.forEach(([c, p], i) => { st[i] = n; cr[c + 1]++; for (const q of p) { pt[2 * n] = q[0] - minX; pt[2 * n + 1] = maxY - q[1]; n++; } });
+  st[lines.length] = n; for (let c = 0; c < cols.length; c++) cr[c + 1] += cr[c];
+  const head = new TextEncoder().encode(JSON.stringify({ v: 1, cols, cr, tx, nl: lines.length, np }));
+  return new Blob([new Uint32Array([head.length]), head, new Uint8Array((4 - (4 + head.length) % 4) % 4), st, pt], { type: 'application/octet-stream' });
+}
+function vecUnpackDxf(ab) {
+  const len = new Uint32Array(ab, 0, 1)[0]; const H = JSON.parse(new TextDecoder().decode(new Uint8Array(ab, 4, len)));
+  let o = 4 + len; o += (4 - o % 4) % 4;
+  const st = new Uint32Array(ab, o, H.nl + 1); o += (H.nl + 1) * 4;
+  const pt = new Float32Array(ab, o, H.np * 2), bb = new Float32Array(H.nl * 4); // riquadro di ogni linea: si disegnano solo quelle inquadrate
+  for (let i = 0; i < H.nl; i++) {
+    let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (let j = st[i] * 2, e = st[i + 1] * 2; j < e; j += 2) { const X = pt[j], Y = pt[j + 1]; if (X < a) a = X; if (X > c) c = X; if (Y < b) b = Y; if (Y > d) d = Y; }
+    bb[4 * i] = a; bb[4 * i + 1] = b; bb[4 * i + 2] = c; bb[4 * i + 3] = d;
+  }
+  return { kind: 'dxf', cols: H.cols, cr: H.cr, tx: H.tx, st, pt, bb };
+}
+async function vecDrawDxf(x, D, s, x0, y0, k, cw, ch, live) { // a pezzi da ~12 ms; false se nel frattempo non serve più
+  const A = s * k, bx = -x0 * k, by = -y0 * k; // px del ridisegno = unità del disegno · s · k − origine
+  const ux0 = x0 / s, uy0 = y0 / s, ux1 = (x0 + cw / k) / s, uy1 = (y0 + ch / k) / s;
+  x.lineWidth = Math.min(1.5 * k, 2.5); x.lineJoin = 'round';
+  const { st, pt, bb, cols, cr, tx } = D; let t0 = performance.now();
+  const pause = async () => { if (performance.now() - t0 < 12) return true; await sleep(0); t0 = performance.now(); return live(); };
+  for (let c = 0; c < cols.length; c++) {
+    x.strokeStyle = cols[c]; x.beginPath(); let n = 0;
+    for (let i = cr[c]; i < cr[c + 1]; i++) {
+      const b = 4 * i; if (bb[b] > ux1 || bb[b + 2] < ux0 || bb[b + 1] > uy1 || bb[b + 3] < uy0) continue;
+      let j = st[i] * 2; const e = st[i + 1] * 2;
+      x.moveTo(pt[j] * A + bx, pt[j + 1] * A + by); for (j += 2; j < e; j += 2) x.lineTo(pt[j] * A + bx, pt[j + 1] * A + by);
+      if (++n % 2000 === 0) { x.stroke(); x.beginPath(); if (!await pause()) return false; }
+    }
+    x.stroke();
+  }
+  for (const q of tx) { // testi: anche quelli troppo piccoli per l'immagine di base
+    const fs = q.h * A; if (!(fs >= 3 && fs <= 3000)) continue;
+    const px = q.x * A + bx, py = q.y * A + by, m = fs * (q.s.length + 1); if (px < -m || py < -m || px > cw + m || py > ch + m) continue;
+    x.save(); x.translate(px, py); x.rotate(-q.r); x.font = fs + 'px sans-serif'; x.fillStyle = cols[q.c]; x.fillText(q.s, 0, 0); x.restore();
+  }
+  return live();
+}
+
+/* ---- originale per le tavole importate prima (o su un altro dispositivo): si sceglie lo stesso file ---- */
+function vecGray(src, w, h) { // «quanto è scuro» ogni punto, rimpicciolendo a metà per volta (le linee sottili non spariscono)
+  let c = src;
+  while (c.width > w * 2) { const n = newCanvas(Math.ceil(c.width / 2), Math.ceil(c.height / 2)); n.getContext('2d').drawImage(c, 0, 0, n.width, n.height); c = n; }
+  const f = newCanvas(w, h); const fx = f.getContext('2d'); fx.drawImage(c, 0, 0, w, h);
+  const d = fx.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+  for (let i = 0; i < g.length; i++) g[i] = 255 - (d[4 * i] * 0.3 + d[4 * i + 1] * 0.59 + d[4 * i + 2] * 0.11);
+  const o = new Float32Array(w * h); // sfocatura 3×3: tollera spostamenti di un punto
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0, n = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < w && Y < h) { s += g[Y * w + X]; n++; } } o[y * w + x] = s / n; }
+  return o;
+}
+function vecCorr(a, b) { // somiglianza fra due disegni (correlazione, da −1 a 1)
+  let ma = 0, mb = 0; for (let i = 0; i < a.length; i++) { ma += a[i]; mb += b[i]; } ma /= a.length; mb /= b.length;
+  let sab = 0, saa = 0, sbb = 0; for (let i = 0; i < a.length; i++) { const x = a[i] - ma, y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y; }
+  return saa && sbb ? sab / Math.sqrt(saa * sbb) : 0;
+}
+async function vecAttach(P) {
+  const dxf = planIsDxf(P), ty = dxf ? 'DXF' : 'PDF';
+  const a = await askChoice('Tavola nitida con lo zoom', [['pick', 'Scegli il file ' + ty], ['no', 'Annulla']], `Ingrandendo, l'app ridisegna la tavola nitida partendo dal ${ty} da cui è stata importata, che su questo dispositivo non c'è. Scegli lo stesso file: locali, simboli e foto restano dove sono.`);
+  if (a !== 'pick') return;
+  const file = await pickFile(dxf ? '.dxf' : '.pdf,application/pdf'); if (!file) return;
+  try {
+    if (dxf) {
+      toast('Lettura del DXF…', false, 8000); await needLib('dxf');
+      const prims = dxfCollect(new window.DxfParser().parseSync(await file.text()));
+      if (!prims.length) { toast('Il DXF non contiene geometrie nello spazio modello', true); return; }
+      if (!dxfSameAs(P, prims) && !await askConfirm('Questo DXF non coincide con la tavola (è un altro disegno o è stato modificato). Usarlo lo stesso?', 'Usa', true)) return;
+      P.vec = { kind: 'dxf', at: Date.now() }; await vecSave(P, vecPackDxf(prims, P.dxf.minX, P.dxf.maxY));
+    } else {
+      toast('Lettura del PDF…', false, 8000);
+      const doc = await vecPdf(new Uint8Array(await file.arrayBuffer()));
+      try {
+        const fits = []; // pagine con le proporzioni della tavola
+        for (let i = 1; i <= Math.min(doc.numPages, 200); i++) {
+          const v1 = (await doc.getPage(i)).getViewport({ scale: 1 }); const sc = Math.max(P.w, P.h) / Math.max(v1.width, v1.height);
+          if (Math.abs(v1.width * sc - P.w) <= 2 && Math.abs(v1.height * sc - P.h) <= 2) fits.push({ pg: i, sc });
+        }
+        if (!fits.length) { toast('In questo PDF nessuna pagina ha le misure della tavola: è un altro disegno.', true, 6000); return; }
+        const im = S.planImg[P.id] || await loadPlanImage(P.id); const tw = Math.min(400, P.w), th = Math.max(1, Math.round(P.h * tw / P.w));
+        const ref = vecGray(im.canvas, tw, th); let best = null;
+        for (const f of fits.slice(0, 30)) { // la pagina che somiglia di più alla tavola
+          const pg = await doc.getPage(f.pg), c = newCanvas(tw * 2, th * 2);
+          await pg.render({ canvasContext: c.getContext('2d'), viewport: pg.getViewport({ scale: f.sc * tw * 2 / P.w }), background: 'rgb(255,255,255)' }).promise;
+          f.sim = vecCorr(ref, vecGray(c, tw, th)); if (!best || f.sim > best.sim) best = f;
+        }
+        if (best.sim < 0.5 && !await askConfirm('Questo PDF non coincide con la tavola (è un altro disegno o è stato modificato). Usarlo lo stesso?', 'Usa', true)) return;
+        P.vec = { kind: 'pdf', page: best.pg, scale: best.sc, at: Date.now() }; await vecSave(P, new Blob([file], { type: 'application/pdf' }));
+      } finally { doc.destroy(); }
+    }
+  } catch (e) { toast(ty + ' non leggibile: ' + (e.message || e), true, 6000); return; }
+  Sync.mark('meta'); redraw(); toast(`Fatto: ingrandendo, la tavola si ridisegna nitida dal ${ty}.`, false, 5000);
 }
