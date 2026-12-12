@@ -107,6 +107,7 @@ async function openSurvey(id) {
   const meta = docs.get(root); if (!meta) { toast('Sopralluogo non trovato', true); renderHome(); return; }
   const { type, stats, ...sv } = meta; S.sv = JSON.parse(JSON.stringify(sv)); S.sv.plans = S.sv.plans || [];
   S.rooms = []; S.items = []; S.photos = []; S.draws = []; S.vnotes = []; S.sel = null; S.undo = []; S.planImg = {}; S.closure = {}; S.showClosure = false;
+  if (typeof vecForget === 'function') { vecForget(); VEC.has = {}; } // tavola nitida: si riparte dagli originali del sopralluogo appena aperto (anche quelli arrivati dalla sincronizzazione)
   for (const [path, d] of docs) {
     if (path === root || !d) continue;
     if (d.type === 'closure') { S.closure[d.id] = d; continue; }
@@ -186,7 +187,7 @@ function openMenu() {
       if (!await askConfirm(`Eliminare la tavola "${P.name}" con locali, elementi e foto collegate?`, 'Elimina', true)) return;
       S.photos.filter(p => p.planId === P.id).forEach(p => { Sync.del(pathFor('photo:' + p.id)); IDB.del('blobs', 'photo_' + p.id); });
       S.photos = S.photos.filter(p => p.planId !== P.id); S.items = S.items.filter(i => i.planId !== P.id); S.rooms = S.rooms.filter(r => r.planId !== P.id);
-      Sync.del(pathFor('plan:' + P.id)); IDB.del('blobs', 'plan_' + P.id); IDB.del('blobs', 'vec_' + P.id); if (VEC.pid === P.id) vecForget(); S.sv.plans = S.sv.plans.filter(p => p.id !== P.id); S.draws = S.draws.filter(d => d.planId !== P.id); S.vnotes.filter(n => n.planId === P.id).forEach(n => { IDB.del('blobs', 'audio_' + n.id); Uploads.q.delete('audio_' + n.id); }); S.vnotes = S.vnotes.filter(n => n.planId !== P.id); S.undo = [];
+      Sync.del(pathFor('plan:' + P.id)); IDB.del('blobs', 'plan_' + P.id); IDB.del('blobs', 'vec_' + P.id); if (typeof VEC !== 'undefined' && VEC.pid === P.id) vecForget(); S.sv.plans = S.sv.plans.filter(p => p.id !== P.id); S.draws = S.draws.filter(d => d.planId !== P.id); S.vnotes.filter(n => n.planId === P.id).forEach(n => { IDB.del('blobs', 'audio_' + n.id); Uploads.q.delete('audio_' + n.id); }); S.vnotes = S.vnotes.filter(n => n.planId !== P.id); S.undo = [];
       Sync.mark('meta'); S.planId = S.sv.plans[0]?.id || null; showSurvey();
     }
     if (m === 'home') goHome();

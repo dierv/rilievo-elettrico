@@ -161,6 +161,19 @@ def main():
         wait(200)
         check(js("!curPlan().vec"), 'annullando, la tavola resta senza originale')
 
+        print('6b. Originale arrivato dalla sincronizzazione')
+        js("openMenu()"); wait(150); a.pg.click('#modal [data-m="vec"]'); wait(150); pick(a, fx['pdf']); wait(2500)
+        js("""(async () => { const P = curPlan(), b = await vecBlob(P.id);
+          const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer()))].map(x => x.toString(16).padStart(2, '0')).join('');
+          await IDB.put('blobs', { id: '__file_' + sha, blob: b, sha256: sha, logicalId: 'vec_' + P.id, sid: S.sv.id, kind: 'vec', ref: P.id, ts: Date.now() });
+          await IDB.del('blobs', 'vec_' + P.id); P.vec.cloudFile = sha; Sync.mark('meta'); await Sync.flush(); await openSurvey(S.sv.id); })()"""); wait(1500)
+        check(js("VEC.has[S.planId] === true && !!VEC.src"), 'con solo la copia della sincronizzazione l\'originale si apre')
+        js(VIEW, [*cam, 5, 0]); wait(1200)
+        check(js(DIFF)[0] < 1.0, 'e la tavola è nitida senza scegliere niente')
+        js("openMenu()"); wait(150)
+        check(a.pg.locator('#modal [data-m="vec"]').count() == 0, 'nel Menu non serve la voce «Tavola nitida con lo zoom»')
+        js("closeModal()")
+
         print('7. DXF')
         js("goHome()"); wait(400)
         a.new_survey(fx['dxf'], 'DXF'); wait(500)

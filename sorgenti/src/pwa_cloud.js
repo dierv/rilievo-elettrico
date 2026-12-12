@@ -196,6 +196,23 @@ const PwaCloud = {
     object.cloudFile = sha256;
     return { id: logicalId + '.' + sha256, localId: logicalId, sha256, size: record.blob.size, type: record.blob.type || 'application/octet-stream', kind, ref: object.id };
   },
+  // Originale della tavola nitida con lo zoom ('vec_<id tavola>', in plan.vec): viaggia come gli altri allegati, così la tavola
+  // importata su un dispositivo è nitida anche sugli altri. È facoltativo: se su questo dispositivo manca, o supera il limite
+  // dei file, non blocca la sincronizzazione (la tavola resta comunque con la sua immagine).
+  async addVecFile(plan, sid, fileMap) {
+    plan.vec.id = plan.id;
+    try {
+      const file = await this.blobDescriptor('vec_' + plan.id, plan.vec, 'vec', sid);
+      if (file.size > CloudBackend.MAX_FILE_BYTES) { delete plan.vec.cloudFile; return; }
+      fileMap.set(file.id, file);
+    } catch (error) { if (error?.code !== 'sync/file-missing') throw error; }
+  },
+  liveObjects(snapshot, kind) { // oggetti a cui punta l'allegato corrente di ogni tipo
+    if (kind === 'plan') return snapshot.survey?.plans || [];
+    if (kind === 'photo') return snapshot.photos || [];
+    if (kind === 'vec') return (snapshot.survey?.plans || []).map(plan => plan.vec).filter(Boolean);
+    return snapshot.vnotes || [];
+  },
   async makeSnapshot(id) {
     if (id === '_sopralux_library') {
       const row = await IDB.get('docs', base() + '/lib');
@@ -209,6 +226,7 @@ const PwaCloud = {
       fileMap.set(file.id, file);
     };
     for (const plan of snap.survey.plans || []) await add(plan, 'plan');
+    for (const plan of snap.survey.plans || []) if (plan.vec) await this.addVecFile(plan, id, fileMap); // originale della tavola nitida (PDF o DXF)
     for (const photo of snap.photos || []) await add(photo, 'photo');
     for (const note of snap.vnotes || []) if (note.mime) await add(note, 'audio');
     for (const closure of Object.values(snap.closure || {})) {
@@ -372,8 +390,7 @@ const PwaCloud = {
       blobs.put(row);
       // Only the live attachment receives the mutable local alias. Closure-only
       // versions remain accessible by their immutable digest.
-      const live = file.kind === 'plan' ? s.survey.plans : file.kind === 'photo' ? s.photos : s.vnotes;
-      if (live.some(object => object.id === file.ref && object.cloudFile === file.sha256)) blobs.put({ ...row, id: file.localId });
+      if (this.liveObjects(s, file.kind).some(object => object.id === file.ref && object.cloudFile === file.sha256)) blobs.put({ ...row, id: file.localId });
     }
   },
   async refreshApplied(id, state) {
@@ -912,7 +929,7 @@ Object.assign(PwaCloud, {
     const snapshot = row.trash.snapshot ? this.json(row.trash.snapshot) : null;
     if (!snapshot?.survey) { toast('Questo impianto non si può ripristinare: puoi solo eliminarlo definitivamente.', true, 6000); return false; }
     snapshot.closure ||= {};
-    const live = file => (file.kind === 'plan' ? snapshot.survey.plans || [] : file.kind === 'photo' ? snapshot.photos || [] : snapshot.vnotes || []).some(object => object.id === file.ref && object.cloudFile === file.sha256);
+    const live = file => this.liveObjects(snapshot, file.kind).some(object => object.id === file.ref && object.cloudFile === file.sha256);
     const files = [];
     for (const file of snapshot.files || []) {
       const stored = await IDB.get('blobs', '__file_' + file.sha256);
