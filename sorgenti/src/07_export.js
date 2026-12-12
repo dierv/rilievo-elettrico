@@ -119,6 +119,7 @@ async function fullBackupZip(prog) {
   await needLib('zip'); const zip = new JSZip(); const snap = surveySnapshot(); const files = {}; let miss = 0;
   const add = async (key, get, def) => { try { const b = await get(); const name = `file/${key}.${extOfBlob(b, def)}`; zip.file(name, b, { compression: 'STORE' }); files[key] = name; } catch (e) { miss++; } };
   for (const P of S.sv.plans) { prog && prog('Pianta ' + P.name + '…'); await add('plan_' + P.id, () => getBlob('plan_' + P.id, P.asset), 'png'); }
+  for (const P of S.sv.plans) { const vb = P.vec && await vecBlob(P.id); if (vb) await add('vec_' + P.id, async () => vb, P.vec.kind === 'pdf' ? 'pdf' : 'bin'); } // originale della tavola nitida
   let i = 0; for (const p of S.photos) { i++; prog && prog(`Foto ${i}/${S.photos.length}…`); await add('photo_' + p.id, () => getBlob('photo_' + p.id, p.asset), 'jpg'); }
   for (const n of S.vnotes.filter(n => n.mime)) { prog && prog('Audio ' + vnLabel(n) + '…'); await add('audio_' + n.id, () => vnAudioBlob(n), n.ext || 'm4a'); }
   snap.files = files; zip.file('rilievo.json', JSON.stringify(snap));

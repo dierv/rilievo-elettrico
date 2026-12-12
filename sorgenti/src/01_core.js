@@ -375,13 +375,13 @@ const Uploads = {
   async resume() { // al riavvio: ricarica la coda dalle copie locali
     if (!CAP.assets) return;
     const all = await IDB.all('blobs');
-    all.forEach(b => this.q.add(b.id)); this.pump();
+    all.forEach(b => { if (b.kind !== 'vec') this.q.add(b.id); }); this.pump(); // l'originale della tavola nitida resta sul dispositivo
   },
   async pump() {
     if (this.running || !CAP.assets) return; this.running = true;
     for (const id of [...this.q]) {
       const rec = await IDB.get('blobs', id);
-      if (!rec) { this.q.delete(id); continue; }
+      if (!rec || rec.kind === 'vec') { this.q.delete(id); continue; }
       try {
         const audio = rec.kind === 'audio'; // gli asset non accettano audio: viaggia come testo base64
         const type = audio ? 'text/plain' : rec.blob.type && /^(image\/(png|jpeg|webp))$/.test(rec.blob.type) ? undefined : (rec.kind === 'plan' ? 'image/png' : 'image/jpeg');

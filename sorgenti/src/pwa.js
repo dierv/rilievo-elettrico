@@ -291,6 +291,7 @@ const Archive = {
     const rn = id => (snap.rooms.find(r => r.id === id) || {}).name || 'Esterni';
     const want = new Map(); // chiave -> { nome file, versione, kind, ref }
     for (const P of sv.plans || []) want.set('plan_' + P.id, { f: `piante/${safeName(P.name)}_${P.id.slice(-4)}`, v: 1, def: 'png' });
+    for (const P of sv.plans || []) if (P.vec) want.set('vec_' + P.id, { f: `piante/${safeName(P.name)}_${P.id.slice(-4)}_originale`, v: P.vec.at || 1, def: P.vec.kind === 'pdf' ? 'pdf' : 'bin' }); // per la tavola nitida
     for (const p of snap.photos) want.set('photo_' + p.id, { f: `foto/${stamp(p.t)}_${safeName(rn(p.roomId))}_${p.kind}_${p.id.slice(-3)}`, v: 1, def: 'jpg' });
     for (const n of snap.vnotes) if (n.mime) want.set('audio_' + n.id, { f: `audio/N${String(n.num).padStart(2, '0')}_${safeName(rn(n.roomId))}`, v: n.tu || n.t, def: n.ext || 'm4a' });
     for (const [key, w] of want) {

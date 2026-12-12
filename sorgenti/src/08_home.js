@@ -164,6 +164,7 @@ function openMenu() {
     <div class="drow" data-m="info"><div class="g">Dati sopralluogo (nome, cliente, indirizzo)</div></div>
     ${P ? `<div class="drow" data-m="ren"><div class="g">Rinomina tavola "${esc(P.name)}"</div></div>` : ''}
     ${P ? `<div class="drow" data-m="cal"><div class="g">Ricalibra la scala della tavola</div>${Lic.lock('misura')}</div>` : ''}
+    ${P && (P.src === 'pdf' || planIsDxf(P)) && VEC.has[P.id] !== true ? `<div class="drow" data-m="vec"><div class="g">Tavola nitida con lo zoom <span class="mut small">· scegli il ${planIsDxf(P) ? 'DXF' : 'PDF'} originale</span></div></div>` : ''}
     ${pend && canAI() ? `<div class="drow" data-m="aiAll" style="color:var(--ai)"><div class="g">Analizza con AI le ${pend} foto in attesa</div></div>` : ''}
     <div class="drow" data-m="lib"><div class="g">Libreria simboli</div>${Lic.lock('simboli')}</div>
     <div class="drow" data-m="set"><div class="g">Impostazioni</div></div>
@@ -176,6 +177,7 @@ function openMenu() {
     if (m === 'info') surveyForm(S.sv, f => { Object.assign(S.sv, f); $('#svTitle').textContent = S.sv.name; Sync.mark('meta'); });
     if (m === 'ren') { const n = await askText('Rinomina tavola', 'Nome', P.name); if (n) { P.name = n; Sync.mark('meta'); renderPlanSel(); renderPanel(); } }
     if (m === 'cal') setTool('cal');
+    if (m === 'vec') vecAttach(P);
     if (m === 'aiAll') S.photos.filter(p => (p.aiSt === 'none' || p.aiSt === 'err') && p.kind !== 'dettaglio').forEach(p => AIQ.add(p.id));
     if (m === 'lib') openLibrary();
     if (m === 'set') openSettings();
@@ -184,7 +186,7 @@ function openMenu() {
       if (!await askConfirm(`Eliminare la tavola "${P.name}" con locali, elementi e foto collegate?`, 'Elimina', true)) return;
       S.photos.filter(p => p.planId === P.id).forEach(p => { Sync.del(pathFor('photo:' + p.id)); IDB.del('blobs', 'photo_' + p.id); });
       S.photos = S.photos.filter(p => p.planId !== P.id); S.items = S.items.filter(i => i.planId !== P.id); S.rooms = S.rooms.filter(r => r.planId !== P.id);
-      Sync.del(pathFor('plan:' + P.id)); IDB.del('blobs', 'plan_' + P.id); S.sv.plans = S.sv.plans.filter(p => p.id !== P.id); S.draws = S.draws.filter(d => d.planId !== P.id); S.vnotes.filter(n => n.planId === P.id).forEach(n => { IDB.del('blobs', 'audio_' + n.id); Uploads.q.delete('audio_' + n.id); }); S.vnotes = S.vnotes.filter(n => n.planId !== P.id); S.undo = [];
+      Sync.del(pathFor('plan:' + P.id)); IDB.del('blobs', 'plan_' + P.id); IDB.del('blobs', 'vec_' + P.id); if (VEC.pid === P.id) vecForget(); S.sv.plans = S.sv.plans.filter(p => p.id !== P.id); S.draws = S.draws.filter(d => d.planId !== P.id); S.vnotes.filter(n => n.planId === P.id).forEach(n => { IDB.del('blobs', 'audio_' + n.id); Uploads.q.delete('audio_' + n.id); }); S.vnotes = S.vnotes.filter(n => n.planId !== P.id); S.undo = [];
       Sync.mark('meta'); S.planId = S.sv.plans[0]?.id || null; showSurvey();
     }
     if (m === 'home') goHome();
@@ -233,6 +235,7 @@ async function importSnapshot(d, getFile, opt = {}) { // backup (JSON/ZIP) o car
   };
   const imgMime = b => b.type && /^image\//.test(b.type) ? b.type : 'image/jpeg';
   for (const P of S.sv.plans) await put('plan_' + P.id, P, 'plan', b => b.type && /^image\//.test(b.type) ? b.type : 'image/png');
+  for (const P of S.sv.plans) if (P.vec) { const b = await getFile(oldIds['vec_' + P.id] || 'vec_' + P.id); if (b) await vecSave(P, new Blob([b], { type: P.vec.kind === 'pdf' ? 'application/pdf' : 'application/octet-stream' })); } // originale per la tavola nitida
   for (const p of S.photos) await put('photo_' + p.id, p, 'photo', imgMime);
   for (const v of S.vnotes) if (v.mime) await put('audio_' + v.id, v, 'audio', () => v.mime);
   const root = base() + '/' + S.sv.id; [...Sync.last.keys()].forEach(k => { if (k === root || k.startsWith(root + '/')) Sync.last.delete(k); }); // va riscritto tutto
@@ -246,7 +249,7 @@ function reidSnapshot(d, oldIds) { // copia: nuovi codici per sopralluogo, tavol
   const map = new Map([[d.survey.id, uid('s')]]);
   (d.survey.plans || []).forEach(p => map.set(p.id, uid('pl'))); (d.photos || []).forEach(p => map.set(p.id, uid('ph'))); (d.vnotes || []).forEach(n => map.set(n.id, uid('n')));
   let js = JSON.stringify(d); for (const [a, b] of map) js = js.split('"' + a + '"').join('"' + b + '"');
-  for (const [a, b] of map) for (const k of ['plan_', 'photo_', 'audio_']) oldIds[k + b] = k + a;
+  for (const [a, b] of map) for (const k of ['plan_', 'vec_', 'photo_', 'audio_']) oldIds[k + b] = k + a;
   return JSON.parse(js);
 }
 async function surveyAssets(sid) { // file già caricati online della versione che sto aggiornando
