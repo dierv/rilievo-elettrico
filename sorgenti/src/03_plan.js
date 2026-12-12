@@ -412,9 +412,9 @@ async function vecRender() {
 /* ---- geometrie del DXF in forma compatta (si rileggono in pochi ms, senza rianalizzare il DXF) ---- */
 // [lunghezza intestazione (Uint32)] [intestazione JSON: colori, gruppi per colore, testi] [inizio di ogni linea (Uint32)] [punti x,y (Float32)]
 // coordinate nelle unità del disegno, dall'angolo in alto a sinistra della tavola (minX, maxY) con la y verso il basso
-function vecPackDxf(prims, minX, maxY) {
-  const colIx = new Map(), cols = [], lines = [], tx = [];
-  const ci = k => { const ink = dxfInk(k); if (!colIx.has(ink)) { colIx.set(ink, cols.length); cols.push(ink); } return colIx.get(ink); };
+function vecPackDxf(prims, minX, maxY) { // v2: gruppi per colore originale di AutoCAD (ko), così l'esportazione DXF li rimette uguali
+  const colIx = new Map(), cols = [], ko = [], lines = [], tx = [];
+  const ci = k => { const key = k == null ? -1 : k; if (!colIx.has(key)) { colIx.set(key, cols.length); cols.push(dxfInk(k)); ko.push(k == null ? null : k); } return colIx.get(key); };
   for (const q of prims) {
     if (q.t === 'l' && q.p.length >= 2) lines.push([ci(q.k), q.p]);
     else if (q.t === 't' && q.s) tx.push({ x: q.p[0] - minX, y: maxY - q.p[1], h: q.h, r: q.r || 0, s: String(q.s), c: ci(q.k) });
@@ -425,7 +425,7 @@ function vecPackDxf(prims, minX, maxY) {
   let n = 0;
   lines.forEach(([c, p], i) => { st[i] = n; cr[c + 1]++; for (const q of p) { pt[2 * n] = q[0] - minX; pt[2 * n + 1] = maxY - q[1]; n++; } });
   st[lines.length] = n; for (let c = 0; c < cols.length; c++) cr[c + 1] += cr[c];
-  const head = new TextEncoder().encode(JSON.stringify({ v: 1, cols, cr, tx, nl: lines.length, np }));
+  const head = new TextEncoder().encode(JSON.stringify({ v: 2, cols, ko, cr, tx, nl: lines.length, np }));
   return new Blob([new Uint32Array([head.length]), head, new Uint8Array((4 - (4 + head.length) % 4) % 4), st, pt], { type: 'application/octet-stream' });
 }
 function vecUnpackDxf(ab) {
@@ -438,7 +438,7 @@ function vecUnpackDxf(ab) {
     for (let j = st[i] * 2, e = st[i + 1] * 2; j < e; j += 2) { const X = pt[j], Y = pt[j + 1]; if (X < a) a = X; if (X > c) c = X; if (Y < b) b = Y; if (Y > d) d = Y; }
     bb[4 * i] = a; bb[4 * i + 1] = b; bb[4 * i + 2] = c; bb[4 * i + 3] = d;
   }
-  return { kind: 'dxf', cols: H.cols, cr: H.cr, tx: H.tx, st, pt, bb };
+  return { kind: 'dxf', cols: H.cols, ko: H.ko || null, cr: H.cr, tx: H.tx, st, pt, bb }; // ko: colori originali (solo dal v2)
 }
 async function vecDrawDxf(x, D, s, x0, y0, k, cw, ch, live) { // a pezzi da ~12 ms; false se nel frattempo non serve più
   const A = s * k, bx = -x0 * k, by = -y0 * k; // px del ridisegno = unità del disegno · s · k − origine
