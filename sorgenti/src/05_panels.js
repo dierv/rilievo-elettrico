@@ -72,7 +72,6 @@ function renderPanel() {
   if (sel && sel.t === 'photo' && photoById(sel.id)) return photoPanel(el, photoById(sel.id));
   if (sel && sel.t === 'room' && roomById(sel.id)) return roomPanel(el, roomById(sel.id));
   if (sel && sel.t === 'ext' && planOf(sel.id)) return extPanel(el, planOf(sel.id));
-  if (sel && sel.t === 'draw' && drawById(sel.id)) return drawPanel(el, drawById(sel.id));
   if (sel && sel.t === 'vnote' && vnoteById(sel.id)) return vnotePanel(el, vnoteById(sel.id));
   if (!P) { el.innerHTML = `<h2>${esc(S.sv.name)}</h2><p class="mut">Carica la prima tavola: PDF, DXF (da AutoCAD)${Lic.can('tavolafoto') ? ', un\'immagine, oppure fotografa il disegno cartaceo (lo raddrizzi e metti la scala dal formato del foglio)' : ' o un\'immagine'}.</p><button class="pri" data-act="addPlan" style="width:100%">+ Aggiungi tavola</button>${aiAvailHtml()}`; return; }
   const rooms = S.rooms.filter(r => r.planId === P.id); const all = S.items.filter(i => i.planId === P.id); const its = all.filter(i => !i.hint); const nh = all.length - its.length; const phs = S.photos.filter(p => p.planId === P.id);
@@ -172,12 +171,6 @@ function photoPanel(el, ph) {
     ${hintList(all.filter(i => i.hint))}
     <label class="f">Nota</label><textarea data-pf="note">${esc(ph.note || '')}</textarea>
     <div class="sec row"><button class="sm danger" data-act="delPhoto">Elimina foto</button><button class="sm ghost" data-act="desel">Chiudi</button></div>`;
-}
-function drawPanel(el, d) {
-  const cols = [...new Set(d.strokes.map(s => s.col))];
-  el.innerHTML = `<h2>✎ Disegno a mano</h2><div class="mut small">${d.strokes.length} tratt${d.strokes.length === 1 ? 'o' : 'i'} • trascinalo sulla pianta per spostarlo</div>
-    <label class="f">Colore</label><div class="row wrap" style="gap:8px">${PEN_COLS.map(c => `<button class="sw${cols.length === 1 && cols[0] === c ? ' on' : ''}${licPenCol(c) ? '' : ' lk'}" data-act="drawCol" data-v="${c}" style="background:${c}" title="${c}">${licPenCol(c) ? '' : LIC_LOCK}</button>`).join('')}</div>
-    <div class="sec row"><button class="sm danger" data-act="delDraw">Elimina disegno</button><button class="sm ghost" data-act="desel">Chiudi</button></div>`;
 }
 function hintList(hints) {
   if (!hints.length) return '';
@@ -292,8 +285,6 @@ function initPanel() {
       case 'confirmItem': pushUndo(); it.ok = true; Sync.markItem(it); renderPanel(); redraw(); break;
       case 'nMinus': case 'nPlus': pushUndo(); it.n = Math.max(1, (it.n || 1) + (a === 'nPlus' ? 1 : -1)); Sync.markItem(it); renderPanel(); redraw(); break;
       case 'viewDet': openViewer(it.photoId, it.d); break;
-      case 'drawCol': { const d = drawById(sel.id); if (!d) break; if (!licPenCol(v)) { Lic.open('penne'); break; } pushUndo(); d.strokes.forEach(st => st.col = v); Sync.mark('plan:' + d.planId); renderPanel(); redraw(); break; }
-      case 'delDraw': { const d = drawById(sel.id); if (!d) break; pushUndo(); S.draws = S.draws.filter(x => x !== d); Sync.mark('plan:' + d.planId); select(null); break; }
       case 'viewSrc': openViewer(id, v === '' ? null : +v); break;
       case 'split': { pushUndo(); const n = splitItem(it); toast(n ? `Separato: ${n + 1} oggetti, uno per foto` : 'Niente da separare'); renderPanel(); redraw(); break; }
       case 'hintAdd': pushUndo(); it.hint = false; it.ok = true; Sync.markItem(it); renderPanel(); redraw(); break;
@@ -358,7 +349,6 @@ function deletePhoto(ph) {
 
 /* ============ TAVOLOZZA SIMBOLI ============ */
 function renderPenBar(p) {
-  const d = S.penDraw && drawById(S.penDraw); const n = d ? d.strokes.length : 0;
   const more = Lic.can('penne'); // Base: nero, rosso, blu e tratto medio; il resto con «Penne in più»
   p.innerHTML = PEN_COLS.map((c, i) => `<button class="sw${S.pen.col === c ? ' on' : ''}${licPenCol(c) ? '' : ' lk'}" data-pc="${c}" style="background:${c}" title="${PEN_CN[i]}">${licPenCol(c) ? '' : LIC_LOCK}</button>`).join('') +
     (more ? `<label class="sw swc${PEN_COLS.includes(S.pen.col) ? '' : ' on'}" title="Altro colore" style="${PEN_COLS.includes(S.pen.col) ? '' : 'background:' + S.pen.col}"><input type="color" id="penCol" value="${S.pen.col}"></label>`
@@ -366,7 +356,7 @@ function renderPenBar(p) {
     (S.pen.erase ? '' : PEN_W.map((w, i) => `<button class="pw${S.pen.w === w ? ' on' : ''}${licPenW(w) ? '' : ' lk'}" data-pw="${w}" title="${PEN_WN[i]}"><span style="height:${w}px;background:${S.pen.col}"></span>${licPenW(w) ? '' : LIC_LOCK}</button>`).join('')) +
     (S.pen.erase ? PEN_ER.map(z => `<button class="pw${S.pen.er === z ? ' on' : ''}" data-pz="${z}" title="Gomma di ${z} px"><span style="width:${Math.round(z / 2.6)}px;height:${Math.round(z / 2.6)}px;border-radius:50%;background:#94a3b8"></span></button>`).join('') : '') +
     `<button class="sm pe${S.pen.erase ? ' on' : ''}" data-pe="1" style="flex:none" title="Gomma: cancella dove passi"><svg viewBox="0 0 24 24" width="18" height="18" style="vertical-align:-4px"><path d="M16.2 3.8l4 4a1.5 1.5 0 0 1 0 2.1L11 19H6.5l-3.2-3.2a1.5 1.5 0 0 1 0-2.1l10.8-9.9a1.5 1.5 0 0 1 2.1 0z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 11l6 6M11 19h9" stroke="currentColor" stroke-width="1.8"/></svg> Gomma</button>` +
-    `<button class="sm" data-pu="1" ${n ? '' : 'disabled'} style="flex:none" title="Togli l'ultimo tratto">↶ Indietro</button><button class="sm okb" data-pf="1" style="flex:none">Fine</button>`;
+    `<button class="sm" data-pu="1" ${S.undo.length ? '' : 'disabled'} style="flex:none" title="Annulla l'ultima scritta o cancellatura">↶ Indietro</button><button class="sm okb" data-pf="1" style="flex:none">Fine</button>`;
   const write = () => { S.pen.erase = false; S.tmp.er = null; updateHint(); }; // colore o spessore: si torna a scrivere
   p.querySelectorAll('[data-pc]').forEach(b => b.onclick = () => { if (!licPenCol(b.dataset.pc)) { Lic.open('penne'); return; } S.pen.col = b.dataset.pc; write(); renderPalette(); redraw(); });
   p.querySelectorAll('[data-pw]').forEach(b => b.onclick = () => { if (!licPenW(+b.dataset.pw)) { Lic.open('penne'); return; } S.pen.w = +b.dataset.pw; write(); renderPalette(); redraw(); });
@@ -374,8 +364,8 @@ function renderPenBar(p) {
   p.querySelectorAll('[data-pz]').forEach(b => b.onclick = () => { S.pen.er = +b.dataset.pz; renderPalette(); });
   p.querySelector('[data-pe]').onclick = () => { S.pen.erase = !S.pen.erase; if (!S.pen.erase) S.tmp.er = null; updateHint(); renderPalette(); redraw(); };
   const ci = p.querySelector('#penCol'); if (ci) ci.oninput = ci.onchange = () => { S.pen.col = ci.value; write(); renderPalette(); };
-  p.querySelector('[data-pu]').onclick = () => { const d2 = S.penDraw && drawById(S.penDraw); if (!d2) return; pushUndo(); d2.strokes.pop(); if (!d2.strokes.length) { S.draws = S.draws.filter(x => x !== d2); S.penDraw = null; } Sync.mark('plan:' + d2.planId); renderPalette(); redraw(); };
-  p.querySelector('[data-pf]').onclick = () => { const id = S.penDraw; setTool('sel'); if (id && drawById(id)) select('draw', id); };
+  p.querySelector('[data-pu]').onclick = () => { doUndo(); renderPalette(); };
+  p.querySelector('[data-pf]').onclick = () => setTool('sel');
 }
 const symChip = (s, on) => `<button class="pchip${on ? ' on' : ''}" data-c="${esc(s.code)}" title="${esc(s.code + ' – ' + s.name)}"><img src="${symIcon(s, 48)}"><span><b>${esc(symName2(s))}</b><small>${esc(symShort(s))}</small></span></button>`;
 const symName2 = s => { const n = s.name.split(/[(–]/)[0].trim(); return n.length > 38 ? n.slice(0, 36) + '…' : n; }; // descrizione in primo piano: i codici non si ricordano
