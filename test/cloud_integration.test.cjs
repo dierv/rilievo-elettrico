@@ -1072,3 +1072,42 @@ test('Se l’impianto cambia durante la pulizia non si cancella niente', async t
   assert.equal(await h.cloud.purgeTrash(['s1']), 0);
   assert.equal((await blobIds(h)).length, 4);
 });
+
+test('L’originale della tavola nitida viaggia con il sopralluogo e arriva sull’altro dispositivo', async t => {
+  const a = await configured(); t.after(() => a.close()); await a.select();
+  const pdf = new Blob(['%PDF-1.4 tavola di prova'], { type: 'application/pdf' }), png = new Blob(['pianta'], { type: 'image/png' });
+  await a.idb.put('docs', surveyRow('s1', 'Con PDF', [{ id: 'p1', name: 'Piano', vec: { kind: 'pdf', page: 1, scale: 2, at: 5 } }]));
+  await a.idb.put('blobs', { id: 'plan_p1', blob: png, kind: 'plan', ref: 'p1', sid: 's1', ts: 1 });
+  await a.idb.put('blobs', { id: 'vec_p1', blob: pdf, kind: 'vec', ref: 'p1', sid: 's1', ts: 1 });
+  const snapshot = await a.cloud.makeSnapshot('s1');
+  const file = snapshot.files.find(f => f.kind === 'vec');
+  assert.ok(file, 'il PDF originale è tra i file del sopralluogo');
+  assert.equal(file.localId, 'vec_p1'); assert.equal(file.ref, 'p1'); assert.equal(file.type, 'application/pdf');
+  assert.equal(snapshot.survey.plans[0].vec.cloudFile, file.sha256);
+  assert.equal(snapshot.survey.plans[0].vec.page, 1);
+
+  const b = await configured(); t.after(() => b.close()); await b.select();
+  b.cloud.remote = { getFile: async (id, f) => f.kind === 'vec' ? pdf : png };
+  await b.idb.put('cloud', { id: 's1', version: 1, hash: 'old', base: null });
+  const result = await b.cloud.localCommit('s1', 1, { snapshot, hash: 'nuovo', deleted: false, modifiedAt: 300, base: { rev: 1, hash: 'nuovo', deleted: false } });
+  assert.ok(result);
+  const alias = await b.idb.get('blobs', 'vec_p1');
+  assert.equal(await alias.blob.text(), '%PDF-1.4 tavola di prova', 'sull’altro dispositivo c’è l’originale');
+  const plan = (await b.idb.get('docs', 'data/users/local/s1')).data.plans[0];
+  assert.equal(plan.vec.cloudFile, file.sha256); assert.equal(plan.vec.scale, 2);
+  const again = await b.cloud.makeSnapshot('s1');
+  assert.equal(again.files.find(f => f.kind === 'vec')?.sha256, file.sha256, 'e lo rimanda uguale quando salva');
+});
+
+test('Senza l’originale sul dispositivo, o oltre 20 MiB, la tavola si sincronizza lo stesso senza', async t => {
+  const h = await configured(); t.after(() => h.close()); await h.select();
+  const png = new Blob(['pianta'], { type: 'image/png' });
+  await h.idb.put('docs', surveyRow('s1', 'Senza PDF', [{ id: 'p1', name: 'Piano', vec: { kind: 'pdf', page: 1, scale: 2, at: 5 } }, { id: 'p2', name: 'Grande', vec: { kind: 'pdf', page: 1, scale: 2, at: 6 } }]));
+  await h.idb.put('blobs', { id: 'plan_p1', blob: png, kind: 'plan', ref: 'p1', sid: 's1', ts: 1 });
+  await h.idb.put('blobs', { id: 'plan_p2', blob: png, kind: 'plan', ref: 'p2', sid: 's1', ts: 1 });
+  await h.idb.put('blobs', { id: 'vec_p2', blob: new Blob([new Uint8Array(20 * 1024 * 1024 + 1)], { type: 'application/pdf' }), kind: 'vec', ref: 'p2', sid: 's1', ts: 1 });
+  const snapshot = await h.cloud.makeSnapshot('s1');
+  assert.equal(snapshot.files.map(f => f.kind).sort().join(), 'plan,plan', 'nessun originale: uno manca, l’altro è troppo grande');
+  assert.equal(snapshot.survey.plans[0].vec.cloudFile, undefined);
+  assert.equal(snapshot.survey.plans[1].vec.cloudFile, undefined);
+});

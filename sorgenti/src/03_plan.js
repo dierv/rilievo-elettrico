@@ -319,11 +319,17 @@ const VEC_K = 1.25;     // da quanto ingrandimento dell'immagine di base (px del
 const VEC_MAXPX = 9e6;  // pixel massimi di un ridisegno (memoria di tablet e iPhone)
 const VEC_WAIT = 200;   // ms di vista ferma prima di ridisegnare
 
-async function vecSave(P, blob) {
+const VEC_SYNC_MAX = 20 * 1024 * 1024; // limite dei file della sincronizzazione: oltre, l'originale resta su questo dispositivo
+async function vecSave(P, blob) { // con l'account, l'originale va sul server con il sopralluogo e arriva sugli altri dispositivi
   await IDB.put('blobs', { id: 'vec_' + P.id, blob, kind: 'vec', ref: P.id, sid: S.sv && S.sv.id, ts: Date.now() });
   VEC.has[P.id] = true; if (VEC.pid === P.id) vecForget();
+  if (PLATFORM === 'pwa' && blob.size > VEC_SYNC_MAX) toast(`Il ${P.vec && P.vec.kind === 'dxf' ? 'disegno' : 'PDF'} supera i 20 MB: la tavola è nitida solo su questo dispositivo.`, true, 7000);
 }
-async function vecBlob(pid) { const r = await IDB.get('blobs', 'vec_' + pid); return r && !r.retired && r.blob ? r.blob : null; }
+async function vecBlob(pid) { // copia sul dispositivo, oppure quella arrivata dalla sincronizzazione
+  const r = await IDB.get('blobs', 'vec_' + pid); if (r && !r.retired && r.blob) return r.blob;
+  const P = planOf(pid), h = P && P.vec && P.vec.cloudFile; if (!h) return null;
+  const f = await IDB.get('blobs', '__file_' + h); return f && f.blob ? f.blob : null;
+}
 function vecCancel() { if (VEC.task) { try { VEC.task.cancel(); } catch (e) { } VEC.task = null; } }
 const vecFree = c => { if (c) c.width = c.height = 0; }; // su iPhone e iPad la memoria dei canvas si libera solo così
 function vecDropTile() { if (VEC.tile) { vecFree(VEC.tile.c); VEC.tile = null; } }
@@ -476,7 +482,7 @@ function vecCorr(a, b) { // somiglianza fra due disegni (correlazione, da −1 a
 }
 async function vecAttach(P) {
   const dxf = planIsDxf(P), ty = dxf ? 'DXF' : 'PDF';
-  const a = await askChoice('Tavola nitida con lo zoom', [['pick', 'Scegli il file ' + ty], ['no', 'Annulla']], `Ingrandendo, l'app ridisegna la tavola nitida partendo dal ${ty} da cui è stata importata, che su questo dispositivo non c'è. Scegli lo stesso file: locali, simboli e foto restano dove sono.`);
+  const a = await askChoice('Tavola nitida con lo zoom', [['pick', 'Scegli il file ' + ty], ['no', 'Annulla']], `Ingrandendo, l'app ridisegna la tavola nitida partendo dal ${ty} da cui è stata importata. Questa tavola non ce l'ha (importata prima di questa funzione): scegli lo stesso file una volta, poi arriva anche sugli altri dispositivi. Locali, simboli e foto restano dove sono.`);
   if (a !== 'pick') return;
   const file = await pickFile(dxf ? '.dxf' : '.pdf,application/pdf'); if (!file) return;
   try {
