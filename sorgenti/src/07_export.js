@@ -194,7 +194,24 @@ function shapePoly(shape) {
 }
 const DXF_INSUNITS = { 1000: 4, 100: 5, 1: 6 }; // unità disegno per metro → $INSUNITS (mm, cm, m)
 // img = { file, w, h }: file immagine (nella stessa cartella del DXF) da mettere sotto il rilievo, sul layer RIL_SFONDO
-function buildDxf(P, pnum, img = null) {
+const ACI_RGB = [0,16711680,16776960,65280,65535,255,16711935,16777215,8421504,12632256,16711680,16744319,13369344,13395558,10027008,10046540,8323072,8339263,4980736,4990502,16727808,16752511,13382400,13401958,10036736,10051404,8331008,8343359,4985600,4992806,16744192,16760703,13395456,13408614,10046464,10056268,8339200,8347455,4990464,4995366,16760576,16768895,13408512,13415014,10056192,10061132,8347392,8351551,4995328,4997670,16776960,16777087,13421568,13421670,10000384,10000460,8355584,8355647,5000192,5000230,12582656,14679935,10079232,11717734,7510016,8755276,6258432,7307071,3755008,4344870,8388352,12582783,6736896,10079334,5019648,7510092,4161280,6258495,2509824,3755046,4194048,10485631,3394560,8375398,2529280,6264908,2064128,5209919,1264640,3099686,65280,8388479,52224,6736998,38912,5019724,32512,4161343,19456,2509862,65343,8388511,52275,6737023,38950,5019743,32543,4161359,19475,2509871,65407,8388543,52326,6737049,38988,5019762,32575,4161375,19494,2509881,65471,8388575,52377,6737074,39026,5019781,32607,4161391,19513,2509890,65535,8388607,52428,6737100,39064,5019800,32639,4161407,19532,2509900,49151,8380415,39372,6730444,29336,5014936,24447,4157311,14668,2507340,32767,8372223,26316,6724044,19608,5010072,16255,4153215,9804,2505036,16383,8364031,13260,6717388,9880,5005208,8063,4149119,4940,2502476,255,8355839,204,6710988,152,5000344,127,4145023,76,2500172,4129023,10452991,3342540,8349388,2490520,6245528,2031743,5193599,1245260,3089996,8323327,12550143,6684876,10053324,4980888,7490712,4128895,6242175,2490444,3745356,12517631,14647295,10027212,11691724,7471256,8735896,6226047,7290751,3735628,4335180,16711935,16744447,13369548,13395660,9961624,9981080,8323199,8339327,4980812,4990540,16711871,16744415,13369497,13395634,9961586,9981061,8323167,8339311,4980793,4990530,16711807,16744383,13369446,13395609,9961548,9981042,8323135,8339295,4980774,4990521,16711743,16744351,13369395,13395583,9961510,9981023,8323103,8339279,4980755,4990511,3355443,5987163,8684676,11382189,14079702,16777215]; // tavolozza ACI di AutoCAD (come nel lettore DXF): indice → colore
+const ACI_EXACT = new Map(); ACI_RGB.forEach((c, i) => { if (i && !ACI_EXACT.has(c)) ACI_EXACT.set(c, i); });
+function aciOfRgb(n) { // colore originale del DXF → indice ACI (quello esatto se c'è, se no il più vicino)
+  if (n == null) return 7; if (ACI_EXACT.has(n)) return ACI_EXACT.get(n);
+  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255; let best = 7, bd = Infinity;
+  for (let i = 1; i < 256; i++) { const c = ACI_RGB[i], d = (r - ((c >> 16) & 255)) ** 2 + (g - ((c >> 8) & 255)) ** 2 + (b - (c & 255)) ** 2; if (d < bd) { bd = d; best = i; } }
+  return best;
+}
+function aciOfInk(hex) { // geometrie salvate prima dei colori originali (v1): si torna indietro dall'inchiostro per il fondo bianco (l'inverso di dxfInk)
+  let r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16); const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  if (mx - mn < 40) { r = g = b = 255 - Math.round((r + g + b) / 3); } else { const k = 255 / Math.max(1, mx); r = Math.round(r * k); g = Math.round(g * k); b = Math.round(b * k); }
+  return aciOfRgb((r << 16) | (g << 8) | b);
+}
+async function vecDxfFor(P) { // geometrie del DXF originale della tavola (null se su questo dispositivo non ci sono)
+  if (!P.dxf || !P.vec || P.vec.kind !== 'dxf') return null;
+  try { const b = await vecBlob(P.id); return b ? vecUnpackDxf(await b.arrayBuffer()) : null; } catch (e) { console.warn('pianta DXF non disponibile', e); return null; }
+}
+function buildDxf(P, pnum, img = null, base = null) { // base: geometrie del DXF originale (tavole DXF) → layer RIL_PIANTA
   const out = []; const g = (c, v) => { out.push(String(c)); out.push(typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(6)) : String(v)); };
   let hs = 0x100; const H = () => (hs++).toString(16).toUpperCase(); const MS = '1F', PS = '1B'; // handle dei record di spazio modello e carta
   const T = P.dxf ? ((x, y) => [P.dxf.minX + x / P.dxf.s, P.dxf.maxY - y / P.dxf.s]) : ((x, y) => { const k = ppm(P); return [x / k, -y / k]; });
@@ -202,6 +219,7 @@ function buildDxf(P, pnum, img = null) {
   if (P.dxf) img = null; // la tavola viene da un DXF: il disegno ce l'ha già l'utente, il rilievo si sovrappone
   const layers = new Map([['RIL_LOCALI', 8], ['RIL_LOCALI_NOMI', 7], ['RIL_SIGLE', 7], ['RIL_NOTE', 9], ['RIL_FOTO', 140], ['RIL_INDIZI', 40], ['RIL_DISEGNO', 1], ['RIL_NOTE_AUDIO', aciOf(VN_COL)]]);
   if (img) layers.set('RIL_SFONDO', 7);
+  if (base) layers.set('RIL_PIANTA', 7);
   Object.values(CATS).forEach(c => { layers.set(c.layer, c.aci); layers.set(c.layer + '_BOZZE', 211); if (closedAt()) { layers.set(c.layer + '_PROGETTO', 5); layers.set(c.layer + '_PROGETTO_BOZZE', 211); layers.set(c.layer + '_RIMOSSI', 8); } });
   const all = S.items.filter(i => i.planId === P.id); const items = all.filter(i => !i.hint).concat(closedAt() && !Sync.paused ? techRemoved(P.id).map(o => ({ ...o, ok: true, _rem: true })) : []); // dopo la chiusura anche gli elementi rimossi, sul loro layer
   const used = [...new Set(items.filter(i => !i.pts).flatMap(i => isPlate(i) ? plCodes(i).filter(Boolean) : [i.s]))];
@@ -272,6 +290,15 @@ function buildDxf(P, pnum, img = null) {
     const k = ppm(P), px = 1 / k; const [lx, ly] = T(0, P.h);
     g(0, 'IMAGE'); g(5, IH.ent); g(330, MS); g(100, 'AcDbEntity'); g(8, 'RIL_SFONDO'); g(100, 'AcDbRasterImage'); g(90, 0); g(10, lx); g(20, ly); g(30, 0); g(11, px); g(21, 0); g(31, 0); g(12, 0); g(22, px); g(32, 0); g(13, img.w); g(23, img.h);
     g(340, IH.def); g(70, 3); g(280, 0); g(281, 50); g(282, 50); g(283, 0); g(360, IH.react); g(71, 1); g(91, 2); g(14, -0.5); g(24, -0.5); g(14, img.w - 0.5); g(24, img.h - 0.5);
+  }
+  if (base && P.dxf) { // la pianta del DXF originale, nelle sue coordinate e con i suoi colori, sotto il rilievo
+    const ox = P.dxf.minX, oy = P.dxf.maxY, { st, pt, cr, tx } = base;
+    const aci = base.ko ? base.ko.map(aciOfRgb) : base.cols.map(aciOfInk);
+    for (let c = 0; c < cr.length - 1; c++) for (let i = cr[c]; i < cr[c + 1]; i++) {
+      const pts = []; for (let j = st[i]; j < st[i + 1]; j++) pts.push([ox + pt[2 * j], oy - pt[2 * j + 1]]);
+      if (pts.length > 1) lwp('RIL_PIANTA', pts, false, { color: aci[c] });
+    }
+    for (const q of tx) text('RIL_PIANTA', ox + q.x, oy - q.y, q.h, q.s, false, { color: aci[q.c], rot: q.r ? +(q.r * 180 / Math.PI).toFixed(4) : 0 });
   }
   for (const r of S.rooms.filter(r => r.planId === P.id)) {
     lwp('RIL_LOCALI', r.poly.map(p => T(p[0], p[1])), true);
@@ -394,12 +421,13 @@ async function annotatedPng(P, pnum) {
 async function exportZip(withPhotos, prog, tag = 'rilievo') {
   await needLib('zip'); const zip = new JSZip(); const sv = S.sv; const pnum = photoNumbers(); const P2 = id => planOf(id)?.name || '';
   const rn = id => roomLabel(id);
-  zip.file('LEGGIMI.txt', `Rilievo elettrico: ${sv.name}\r\nCliente: ${sv.client || ''}\r\nIndirizzo: ${sv.address || ''}\r\nEsportato: ${new Date().toLocaleString('it-IT')}\r\n\r\nDXF: un file per tavola. Layer RIL_* per categoria (RIL_*_BOZZE = bozze AI non confermate), blocchi con i nomi della tua legenda (inseriti in scala 1:1 in metri, ruotati sul muro: se li ridefinisci con la tua libreria si aggiornano tutti), RIL_FOTO = punti di scatto con numero foto, RIL_NOTE_AUDIO = note audio N1… (file nella cartella audio, elenco in csv/note_audio.csv).\r\nSe la tavola era un DXF le coordinate coincidono con l'originale; se era PDF/immagine sono in metri con origine in alto a sinistra (allinea con il comando ALLINEA) e il disegno di partenza è agganciato sotto il rilievo come immagine (file *_sfondo accanto al DXF, da tenere nella stessa cartella; layer RIL_SFONDO: spegnilo o cancella l'immagine quando non serve più).\r\nCSV: separatore punto e virgola, apribili con Excel.\r\n`);
+  zip.file('LEGGIMI.txt', `Rilievo elettrico: ${sv.name}\r\nCliente: ${sv.client || ''}\r\nIndirizzo: ${sv.address || ''}\r\nEsportato: ${new Date().toLocaleString('it-IT')}\r\n\r\nDXF: un file per tavola. Layer RIL_* per categoria (RIL_*_BOZZE = bozze AI non confermate), blocchi con i nomi della tua legenda (inseriti in scala 1:1 in metri, ruotati sul muro: se li ridefinisci con la tua libreria si aggiornano tutti), RIL_FOTO = punti di scatto con numero foto, RIL_NOTE_AUDIO = note audio N1… (file nella cartella audio, elenco in csv/note_audio.csv).\r\nSe la tavola era un DXF le coordinate coincidono con l'originale e la pianta è nel layer RIL_PIANTA (linee e testi con i colori originali; archi, cerchi e blocchi diventano polilinee, i retini non ci sono); se era PDF/immagine sono in metri con origine in alto a sinistra (allinea con il comando ALLINEA) e il disegno di partenza è agganciato sotto il rilievo come immagine (file *_sfondo accanto al DXF, da tenere nella stessa cartella; layer RIL_SFONDO: spegnilo o cancella l'immagine quando non serve più).\r\nCSV: separatore punto e virgola, apribili con Excel.\r\n`);
+  const noBase = []; // tavole DXF senza le geometrie originali su questo dispositivo
   for (const P of sv.plans) {
     prog && prog('DXF ' + P.name + '…');
-    let img = null;
+    let img = null; const base = await vecDxfFor(P); if (P.dxf && !base) noBase.push(P.name);
     if (!P.dxf) { try { const pb = await getBlob('plan_' + P.id, P.asset); const ext = /jpe?g/.test(pb.type) ? 'jpg' : 'png'; img = { file: `${safeName(P.name)}_sfondo.${ext}`, w: P.w, h: P.h }; zip.file('dxf/' + img.file, pb, { compression: 'STORE' }); } catch (e) { console.warn('sfondo DXF non disponibile', e); } } // la tavola (PDF/foto) sotto il rilievo, sul layer RIL_SFONDO
-    zip.file(`dxf/${safeName(P.name)}_rilievo.dxf`, buildDxf(P, pnum, img));
+    zip.file(`dxf/${safeName(P.name)}_rilievo.dxf`, buildDxf(P, pnum, img, base));
     try { prog && prog('PNG ' + P.name + '…'); zip.file(`pianta/${safeName(P.name)}_rilievo.png`, await annotatedPng(P, pnum)); } catch (e) { console.warn(e); }
     if (P.id !== S.planId) delete S.planImg[P.id];
   }
@@ -431,4 +459,5 @@ async function exportZip(withPhotos, prog, tag = 'rilievo') {
   prog && prog('Comprimo…');
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 5 } });
   await saveFile(`${tag}_${safeName(sv.name)}_${new Date().toISOString().slice(0, 10)}.zip`, blob);
+  if (noBase.length) toast(`Nel DXF di «${noBase.join('», «')}» c'è solo il rilievo: per aggiungere la pianta scegli il DXF originale da Menu → «Tavola nitida con lo zoom».`, true, 9000);
 }
