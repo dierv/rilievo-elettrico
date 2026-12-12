@@ -180,9 +180,9 @@ function draw() {
     x.beginPath(); x.arc(sx, sy, 3.2, 0, 7); x.fillStyle = col; x.fill();
     if (ph.aiSt === 'run') { x.beginPath(); x.arc(sx, sy, 15, (Date.now() / 300) % 6.28, (Date.now() / 300) % 6.28 + 2); x.strokeStyle = '#d97706'; x.lineWidth = 3; x.stroke(); }
   }
-  // disegni a mano libera
-  for (const d of S.draws) { if (d.planId !== P.id) continue; const sel = S.sel && S.sel.t === 'draw' && S.sel.id === d.id; for (const st of d.strokes) drawStroke(x, st, sel); }
-  if (S.tmp && S.tmp.stroke) drawStroke(x, S.tmp.stroke, false);
+  // scritte a penna: puro disegno sulla tavola (non si selezionano né si spostano, si cancellano solo con la gomma)
+  for (const d of S.draws) { if (d.planId !== P.id) continue; for (const st of d.strokes) drawStroke(x, st); }
+  if (S.tmp && S.tmp.stroke) drawStroke(x, S.tmp.stroke);
   // elementi
   const R = ST().symPx / 2;
   if (S.showClosure && closedAt()) drawClosureGhosts(x, P, R);
@@ -333,9 +333,8 @@ function inkCol(col) { // sul DXF a fondo scuro l'inchiostro nero si vede bianco
   if (!S.planDark || !/^#[0-9a-f]{6}$/i.test(col || '')) return col;
   const [r, g, b] = [1, 3, 5].map(i => parseInt(col.slice(i, i + 2), 16)); return 0.2126 * r + 0.7152 * g + 0.0722 * b < 60 ? '#f1f5f9' : col;
 }
-function drawStroke(x, st, sel) {
+function drawStroke(x, st) {
   const w = Math.max(0.8, st.w * S.view.s); const tr = p => toS(p[0], p[1]);
-  if (sel) strokePath(x, st.pts.map(p => [p[0], p[1]]), tr, w + 10, 'rgba(29,78,216,.3)');
   strokePath(x, st.pts, tr, w, inkCol(st.col));
 }
 /* ---- strumento misura: distanze per tratto, area se il poligono si chiude ---- */
@@ -381,7 +380,7 @@ function fingerGesture(x0, y0) { // penna in uso: il dito sposta la pianta; nell
   if (S.tool === 'box' && !S.tmp.paste) return panGesture(x0, y0, () => boxTap(x0, y0));
   if (S.tool !== 'sel') return panGesture(x0, y0);
   const h = hitTest(x0, y0);
-  return panGesture(x0, y0, () => { if (h && ['item', 'photo', 'vnote', 'draw', 'room'].includes(h.t)) select(h.t, h.o.id); else if (!h) select(null); });
+  return panGesture(x0, y0, () => { if (h && ['item', 'photo', 'vnote', 'room'].includes(h.t)) select(h.t, h.o.id); else if (!h) select(null); });
 }
 function toolSnap() { // come si aggancia il punto per lo strumento attivo (uguale col dito, con la penna e col mirino sospeso)
   const P = curPlan();
@@ -416,7 +415,7 @@ function eraseAt(pid, cx, cy, r, before) { // gomma: toglie esattamente la parte
     }
     if (out) d.strokes = out;
   }
-  if (any) { S.draws = S.draws.filter(d => d.strokes.length); if (S.penDraw && !drawById(S.penDraw)) S.penDraw = null; }
+  if (any) S.draws = S.draws.filter(d => d.strokes.length);
   return any;
 }
 function eraseGesture(x0, y0) {
@@ -440,8 +439,8 @@ function eraseGesture(x0, y0) {
 function finishStroke(st) {
   const P = curPlan(); if (!P) return; pushUndo();
   const pts = packStroke(st.pts.length === 1 ? [st.pts[0], [st.pts[0][0] + 0.05 / S.view.s, ...st.pts[0].slice(1)]] : steadyTail(st.pts));
-  let d = S.penDraw && drawById(S.penDraw);
-  if (!d || d.planId !== P.id) { d = { id: uid('d'), planId: P.id, strokes: [] }; S.draws.push(d); S.penDraw = d.id; } // cambiata tavola: nuovo disegno in quella corrente
+  let d = null; for (const x of S.draws) if (x.planId === P.id) d = x; // l'inchiostro della tavola: un solo strato, nessun gruppo (i disegni separati di prima restano solo come contenitori)
+  if (!d) { d = { id: uid('d'), planId: P.id, strokes: [] }; S.draws.push(d); }
   d.strokes.push({ pts, col: st.col, w: +st.w.toFixed(3) }); penLog('stroke', null, st.pts.length + ' punti'); Sync.mark('plan:' + P.id); renderPalette(); redraw();
 }
 function drawLoupe(x, W, H, P, im, hv) { // lente d'ingrandimento sopra il dito, con mirino sul punto
@@ -522,7 +521,6 @@ function setTool(t) {
   S.tool = t; S.tmp = {}; S.hover = null; S.loupe = null;
   if (t === 'room') S.tmp.poly = [];
   if (t === 'sym' && !S.symSel) S.symSel = S.lib.symbols[0].code;
-  if (t === 'pen') S.penDraw = null;
   renderTools(); renderPalette(); updateHint(); renderPanel(); redraw();
 }
 function updateHint() {
@@ -679,9 +677,7 @@ function hitTest(sx, sy) {
     const [a, b] = toS(ph.x, ph.y); const d = Math.hypot(sx - a, sy - b); if (d < 20 && d < bd) { bd = d; best = { t: 'photo', o: ph }; }
   }
   if (best) return best;
-  for (const d of S.draws) { if (d.planId !== P.id) continue; for (const st of d.strokes) { const tol = Math.max(10, st.w * S.view.s / 2 + 6); for (let i = 1; i < st.pts.length; i++) { const dd = segDist([sx, sy], toS(...st.pts[i - 1]), toS(...st.pts[i])); if (dd < tol && dd < bd) { bd = dd; best = { t: 'draw', o: d }; } } } }
-  if (best) return best;
-  return roomHit(P, sx, sy);
+  return roomHit(P, sx, sy); // le scritte a penna non si toccano: sotto di loro si prende la stanza o si sposta la pianta
 }
 function roomHit(P, sx, sy) { // la stanza si prende dal bordo o dal nome, non dall'area (così gli oggetti dentro restano facili da toccare)
   let best = null, bd = 14;
@@ -794,13 +790,6 @@ function startGesture(x0, y0) {
       return {
         move(x, y) { const [bx, by] = toB(x, y); ph.a = Math.atan2(by - ph.y, bx - ph.x); if (ph.kind === 'parete') ph.len = r1(Math.max(0.3 * ppm(P), Math.hypot(bx - ph.x, by - ph.y))); if (!rq) rq = requestAnimationFrame(() => { rq = 0; reprojectPhoto(ph); redraw(); }); },
         up() { reprojectPhoto(ph); S.lastA = ph.a; Sync.mark('photo:' + ph.id); renderPanel(); redraw(); },
-      };
-    }
-    if (h && h.t === 'draw') {
-      const o = h.o; select('draw', o.id); let moved = false; const [bx0, by0] = toB(x0, y0); const orig = JSON.parse(JSON.stringify(o.strokes));
-      return {
-        move(x, y) { if (!moved && Math.hypot(x - x0, y - y0) < 8) return; if (!moved) pushUndo(); moved = true; const [bx, by] = toB(x, y); const dx = bx - bx0, dy = by - by0; o.strokes = orig.map(st => ({ ...st, pts: st.pts.map(p => [Math.round((p[0] + dx) * 1e4) / 1e4, Math.round((p[1] + dy) * 1e4) / 1e4, ...p.slice(2)]) })); redraw(); },
-        up() { if (moved) Sync.mark('plan:' + o.planId); renderPanel(); redraw(); },
       };
     }
     if (h && h.t === 'vnote') {
