@@ -123,6 +123,14 @@ Assistenza: dierv@hotmail.it
 
 ## Novità di questa versione
 
+Google Play, versione 1.3 (dicembre 2026), da incollare in «Note di rilascio» (it-IT):
+
+```
+<it-IT>
+Tavole nitide con lo zoom: ingrandendo, le piante importate da PDF o DXF si ridisegnano nitide come il file originale, anche sugli altri dispositivi del tuo account. Le scritte a penna ora sono puro disegno: non si selezionano e non si spostano per sbaglio, si cancellano con la gomma.
+</it-IT>
+```
+
 Google Play, versione 1.2 (dicembre 2026), da incollare in «Note di rilascio» (it-IT):
 
 ```
@@ -249,4 +257,10 @@ Nuovo in «Piani e sblocchi»: «Ho un codice promozionale» per attivare le off
 
 ```
 Nuovo: «Eliminati di recente». Un sopralluogo eliminato resta 3 giorni in fondo all'elenco e si può ripristinare; poi tavole, foto e note audio vengono cancellate davvero e lo spazio torna libero, anche nell'archivio sul server.
+```
+
+## Novità della versione 1.4 (App Store)
+
+```
+Tavole nitide con lo zoom: ingrandendo, le piante importate da PDF o DXF si ridisegnano nitide come il file originale, anche sugli altri dispositivi del tuo account. Le scritte a penna ora sono puro disegno: non si selezionano e non si spostano per sbaglio, si cancellano con la gomma.
 ```
